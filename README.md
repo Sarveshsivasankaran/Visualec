@@ -130,3 +130,17 @@ Software tests validate the protocol, CRC, geometry restoration, tracking, revis
 ## Safety
 
 Use low-voltage loads during development. Do not place mains voltage on a breadboard or exposed relay module. Mains installation requires a correctly rated enclosed relay/contactor assembly, protection, isolation, strain relief, and a qualified electrician.
+
+## License
+
+VISUALEC — AI-Powered Vision-Based Adaptive Grid Energy Management System
+
+Copyright (c) 2026. All Rights Reserved.
+
+The original source code, documentation, system designs, firmware, and associated materials developed for Visualec are proprietary unless otherwise expressly licensed.
+
+No permission is granted to reproduce, modify, distribute, sublicense, sell, or commercially exploit these original materials without prior written authorization from the applicable rights holder.
+
+No express patent license is granted under this notice. All applicable intellectual property rights are reserved.
+
+Third-party software, libraries, models, and dependencies remain subject to their respective licenses.
