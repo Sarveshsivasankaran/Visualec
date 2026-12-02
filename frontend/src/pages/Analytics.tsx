@@ -3,15 +3,12 @@ import {
   Activity,
   AreaChart as AreaIcon,
   BarChart2,
-  Calendar,
   Download,
   IndianRupee,
   Layers,
   Leaf,
   LineChart as LineIcon,
   PieChart as PieIcon,
-  Sparkles,
-  Timer,
   TrendingDown,
   Zap,
 } from "lucide-react";
@@ -150,7 +147,6 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
   const trajectoryData = useMemo(() => {
     const stepCount = temporalData.length;
     const stepKwhSaved = savedKwh / Math.max(1, stepCount);
-    const stepCostSaved = costSaved / Math.max(1, stepCount);
     let cumCost = 0;
     let cumKwh = 0;
 
