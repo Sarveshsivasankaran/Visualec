@@ -9,11 +9,8 @@ struct EdgeNetworkConfig {
     std::string device_token;
 };
 
-constexpr char kDefaultWifiSsid[] = "Xx";
-constexpr char kDefaultWifiPass[] = "sarvesh@2643";
-
 // Loads network configuration from NVS ("visualec" namespace).
-// Falls back to kDefaultWifiSsid ("Xx") and kDefaultWifiPass ("sarvesh@2643") if NVS is empty.
+// Leaves Wi-Fi credentials empty if no network has been provisioned.
 bool load_edge_network_config(EdgeNetworkConfig &out_config);
 
 // Saves network configuration to NVS ("visualec" namespace).
