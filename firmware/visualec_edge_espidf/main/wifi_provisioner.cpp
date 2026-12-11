@@ -106,12 +106,12 @@ const char kPortalHtml[] = R"rawhtml(<!DOCTYPE html>
     <form action="/save" method="POST">
       <div class="field">
         <label for="ssid">Wi-Fi Network Name (SSID)</label>
-        <input type="text" id="ssid" name="ssid" required placeholder="e.g. Xx" autofocus value="%SSID%">
+        <input type="text" id="ssid" name="ssid" required placeholder="Your 2.4 GHz network name" autofocus value="%SSID%">
       </div>
       <div class="field">
         <label for="password">Wi-Fi Password</label>
         <div class="pw-wrap">
-          <input type="password" id="password" name="password" placeholder="Enter network password" value="%PASSWORD%">
+          <input type="password" id="password" name="password" placeholder="Enter network password">
           <button type="button" class="pw-toggle" onclick="var p=document.getElementById('password');if(p.type==='password'){p.type='text';this.textContent='Hide';}else{p.type='password';this.textContent='Show';}">Show</button>
         </div>
       </div>
@@ -168,10 +168,6 @@ esp_err_t root_get_handler(httpd_req_t *req)
     size_t pos_ssid = page.find("%SSID%");
     if (pos_ssid != std::string::npos) {
         page.replace(pos_ssid, 6, s_current_config.ssid);
-    }
-    size_t pos_pass = page.find("%PASSWORD%");
-    if (pos_pass != std::string::npos) {
-        page.replace(pos_pass, 10, s_current_config.password);
     }
     size_t pos_ws = page.find("%WS_URL%");
     if (pos_ws != std::string::npos) {
@@ -252,6 +248,7 @@ esp_err_t save_post_handler(httpd_req_t *req)
 
 bool load_edge_network_config(EdgeNetworkConfig &out_config)
 {
+    out_config = EdgeNetworkConfig{};
     nvs_handle_t nvs = 0;
     esp_err_t err = nvs_open(kNvsNamespace, NVS_READONLY, &nvs);
     if (err == ESP_OK) {
@@ -280,11 +277,6 @@ bool load_edge_network_config(EdgeNetworkConfig &out_config)
         nvs_close(nvs);
     }
 
-    // Default to "Xx" and "sarvesh@2643" if not configured in NVS
-    if (out_config.ssid.empty()) {
-        out_config.ssid = kDefaultWifiSsid;
-        out_config.password = kDefaultWifiPass;
-    }
     if (out_config.ws_url.empty() || out_config.ws_url.find("172.16.11.87") != std::string::npos || out_config.ws_url.find("10.57.98.1") != std::string::npos) {
         out_config.ws_url = "ws://10.182.241.125:8000/ws/edge";
     }

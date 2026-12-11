@@ -1,13 +1,5 @@
 menu "Visualec edge configuration"
 
-config VISUALEC_WIFI_SSID
-    string "Wi-Fi SSID"
-    default "Xx"
-
-config VISUALEC_WIFI_PASSWORD
-    string "Wi-Fi password"
-    default "sarvesh@2643"
-
 config VISUALEC_BACKEND_WS_URL
     string "Backend edge WebSocket URL"
     default "ws://10.57.98.1:8000/ws/edge"

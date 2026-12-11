@@ -93,11 +93,11 @@ idf.py -p COM11 flash monitor
 *(Press `Ctrl+]` to exit the serial monitor).*
 
 ### 3. Wi-Fi and Backend Configuration
-- **First-Boot Web Portal**: On initial bootup (or by holding the **BOOT button (GPIO 0)** during power-on), the ESP32-S3 hosts a local setup portal:
+- **First-Boot Web Portal**: The ESP32-S3 hosts a setup portal. With no saved Wi-Fi network, it starts in setup-only mode:
   - **Hotspot SSID**: `Visualec-Setup` (Open network, no password required)
   - **Portal Web Interface**: `http://192.168.4.1/`
-  - Enter your local 2.4 GHz Wi-Fi SSID, Password, and Backend WebSocket URL (`ws://<laptop-ip>:8000/ws/edge`). Credentials are saved to NVS and persist across reboots.
-- **Default Fallback**: Pre-configured with default credentials SSID `"Xx"` / `"sarvesh@2643"` if unconfigured.
+  - Enter `<your-2.4-GHz-SSID>`, its password (leave blank only for an open network), and the Backend WebSocket URL (`ws://<laptop-ip>:8000/ws/edge`). Credentials are saved to NVS and persist across reboots.
+- **No default router credentials.** Save your settings and let the device reboot. Previously provisioned devices keep their settings; re-enter the password after rotating it. The setup hotspot is open, so provision only in a controlled environment. Build a fresh firmware image from source rather than flashing an older build.
 
 ## Train and deploy the edge model
 

@@ -594,6 +594,7 @@ void wifi_event_handler(void *, esp_event_base_t event_base, int32_t event_id, v
 void initialise_wifi()
 {
     load_edge_network_config(g_net_config);
+    const bool has_wifi = !g_net_config.ssid.empty();
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -604,6 +605,8 @@ void initialise_wifi()
 
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&config));
+    // The setup portal owns credential persistence; ignore any stale driver-stored config.
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event_handler, nullptr));
 
@@ -615,22 +618,27 @@ void initialise_wifi()
     ap_config.ap.max_connection = 4;
     ap_config.ap.authmode = WIFI_AUTH_OPEN;
 
-    // 2. Station Setup: connects to default "Xx" / "sarvesh@2643" (or NVS credentials)
+    // 2. Station Setup: use only explicitly provisioned credentials.
     wifi_config_t sta_config = {};
     strlcpy(reinterpret_cast<char *>(sta_config.sta.ssid), g_net_config.ssid.c_str(), sizeof(sta_config.sta.ssid));
     strlcpy(reinterpret_cast<char *>(sta_config.sta.password), g_net_config.password.c_str(), sizeof(sta_config.sta.password));
     sta_config.sta.threshold.authmode = g_net_config.password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
 
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(has_wifi ? WIFI_MODE_APSTA : WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
+    if (has_wifi) {
+        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
+    }
     ESP_ERROR_CHECK(esp_wifi_start());
-    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+    if (has_wifi) {
+        ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+    }
 
     // Start local web configuration server on port 80 (accessible on 192.168.4.1 or station IP)
     start_web_config_server(g_net_config);
 
-    ESP_LOGI(kTag, "AP+STA mode active. Hotspot: 'Visualec-Setup' (192.168.4.1), connecting to '%s'", g_net_config.ssid.c_str());
+    ESP_LOGI(kTag, "%s mode active. Hotspot: 'Visualec-Setup' (192.168.4.1)",
+             has_wifi ? "AP+STA" : "Setup-only AP");
 }
 
 void load_persisted_state()
@@ -705,7 +713,9 @@ extern "C" void app_main(void)
     g_relays.begin(relay_changed);
     load_persisted_state();
     initialise_wifi();
-    start_websocket();
+    if (!g_net_config.ssid.empty()) {
+        start_websocket();
+    }
     xTaskCreatePinnedToCore(control_task, "relay_control", 6144, nullptr, 9, nullptr, 0);
     xTaskCreatePinnedToCore(inference_task, "edge_inference", 12288, nullptr, 6, nullptr, 1);
     xTaskCreatePinnedToCore(metrics_task, "edge_metrics", 4096, nullptr, 3, nullptr, 0);
