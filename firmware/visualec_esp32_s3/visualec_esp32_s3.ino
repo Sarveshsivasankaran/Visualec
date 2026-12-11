@@ -3,9 +3,6 @@
 #include <Preferences.h>
 
 // -------- User-configurable hardware and network settings --------
-// Fallback credentials used only if nothing is stored in flash memory
-const char* DEFAULT_WIFI_SSID = "Xx";
-const char* DEFAULT_WIFI_PASSWORD = "sarvesh@2643";
 const char* DEVICE_NAME = "visualec-esp32";
 constexpr bool RELAY_ACTIVE_LOW = true;
 constexpr uint8_t RELAY_COUNT = 3;
@@ -334,7 +331,7 @@ void handlePortalRoot() {
     "<p class='desc'>Configure local 2.4 GHz Wi-Fi credentials for the Visualec relay controller.</p>"
     "<form action='/save' method='POST'>"
     "<div class='field'><label>Wi-Fi SSID</label><input type='text' name='ssid' required autofocus value='" + activeSsid + "'></div>"
-    "<div class='field'><label>Password</label><input type='password' name='password' value='" + activePassword + "'></div>"
+    "<div class='field'><label>Password</label><input type='password' name='password'></div>"
     "<button type='submit' class='btn'>Save & Connect</button>"
     "</form><div class='footer'>Setup Hotspot: <strong>Visualec-Setup</strong> (192.168.4.1)</div>"
     "</div></body></html>";
@@ -374,18 +371,21 @@ void setup() {
 
   preferences.begin("Visualec", false);
   emergencyStopped = preferences.getBool("emergency", false);
-  activeSsid = preferences.getString("wifi_ssid", DEFAULT_WIFI_SSID);
-  activePassword = preferences.getString("wifi_pass", DEFAULT_WIFI_PASSWORD);
+  activeSsid = preferences.getString("wifi_ssid", "");
+  activePassword = preferences.getString("wifi_pass", "");
 
-  // Dual AP+STA mode: broadcast setup portal AND connect to configured Wi-Fi network concurrently
-  WiFi.mode(WIFI_AP_STA);
+  // Start the setup hotspot even when no router network is provisioned.
+  const bool hasWifi = !activeSsid.isEmpty();
+  WiFi.persistent(false);
+  WiFi.mode(hasWifi ? WIFI_AP_STA : WIFI_AP);
   WiFi.softAP("Visualec-Setup");
-  WiFi.setHostname(DEVICE_NAME);
-  WiFi.begin(activeSsid.c_str(), activePassword.c_str());
+  if (hasWifi) {
+    WiFi.setHostname(DEVICE_NAME);
+    WiFi.begin(activeSsid.c_str(), activePassword.c_str());
+  }
 
   Serial.println("\n==================================================");
-  Serial.println("Visualec Wi-Fi Mode: Concurrent AP + STA");
-  Serial.println("Connecting Station to: '" + activeSsid + "'");
+  Serial.println(hasWifi ? "Visualec Wi-Fi Mode: Concurrent AP + STA" : "Visualec Wi-Fi Mode: Setup-only AP");
   Serial.println("Setup Hotspot Active: 'Visualec-Setup' (http://192.168.4.1/)");
   Serial.println("==================================================\n");
 
@@ -403,7 +403,7 @@ void setup() {
 
 void loop() {
   server.handleClient();
-  if (WiFi.status() != WL_CONNECTED && millis() - lastWifiAttempt >= WIFI_RETRY_MS) {
+  if (!activeSsid.isEmpty() && WiFi.status() != WL_CONNECTED && millis() - lastWifiAttempt >= WIFI_RETRY_MS) {
     lastWifiAttempt = millis();
     WiFi.disconnect();
     WiFi.begin(activeSsid.c_str(), activePassword.c_str());
