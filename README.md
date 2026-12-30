@@ -6,12 +6,12 @@ There are no generated frames, simulated detections, simulated telemetry, or sil
 
 ## Demo & launch video
 
-[![Visualec edge-vision room control launch preview](brag/brag.jpg)](brag/brag.mp4)
+![Visualec edge-vision room control launch demo](brag/brag.webp)
 
 > Visualec turns a Logitech C270, an ESP32-S3 N16R8, and three relays into a real-time room energy controller — with zero fake frames and no silent laptop fallback. Hardware ROM CRC32, PSRAM ping-pong buffering, and core-pinned ESP-DL INT8 inference cut observed round-trip latency from 299 ms down to ~148 ms (126 ms on-chip, 8 FPS, 0 protocol errors), while the ESP32-S3 owns a 4-tier NVS-latched relay priority stack.
 
-- **Launch video:** [brag/brag.mp4](brag/brag.mp4) (20 s, 1920×1080; poster: [brag/brag.jpg](brag/brag.jpg), storyboard & metric provenance: [brag/brag-plan.md](brag/brag-plan.md))
-- **Animated walkthrough:** [PPT'S/Visualec_Animated_Explainer.mp4](PPT'S/Visualec_Animated_Explainer.mp4) (72 s)
+- **Launch video (with audio):** [brag/brag.mp4](brag/brag.mp4) ([raw MP4](https://github.com/Sarveshsivasankaran/Visualec/raw/main/brag/brag.mp4)) · 20 s, 1920×1080 · inline animation: [brag/brag.webp](brag/brag.webp) · poster: [brag/brag.jpg](brag/brag.jpg) · storyboard & metric provenance: [brag/brag-plan.md](brag/brag-plan.md)
+- **Animated walkthrough (with audio):** [PPT'S/Visualec_Animated_Explainer.mp4](PPT'S/Visualec_Animated_Explainer.mp4) ([raw MP4](https://github.com/Sarveshsivasankaran/Visualec/raw/main/PPT'S/Visualec_Animated_Explainer.mp4)) · 72 s
 
 ## Data and authority flow
 
@@ -39,7 +39,7 @@ ml/                              real-C270 capture, teacher labeling, student ex
 scripts/                         artifact verification, deployment, physical benchmark
 docs/                            architecture, API, deployment, testing, wiring
 reports/                         INT8 quantization and edge latency benchmark report
-brag/                            launch video (brag.mp4), poster, and storyboard plan
+brag/                            launch video (brag.mp4), inline preview (brag.webp), poster, and plan
 .coderabbit/instructions/        CodeRabbit V3 stack-specific review guidance
 ```
 
@@ -144,7 +144,7 @@ Measured against physical device `visualec_esp32s3_1` (see [firmware/visualec_ed
 - **Explicit Wi-Fi provisioning (`#6`):** Removed hardcoded default router credentials from both `firmware/visualec_edge_espidf` and `firmware/visualec_esp32_s3` and cleaned out obsolete prebuilt firmware artifacts; unprovisioned boards start in `Visualec-Setup` portal mode (`http://192.168.4.1/`).
 - **Frontend ESLint tooling (`#5`):** Added [frontend/eslint.config.js](frontend/eslint.config.js) and ESLint devDependencies so `npm run lint` validates the TypeScript + React codebase.
 - **CodeRabbit V3 review rules & license:** Added stack-specific instructions under `.coderabbit/instructions/` (`python.md`, `web-js-ts.md`, `web-html.md`, `firmware.md`) and [LICENSE.txt](LICENSE.txt).
-- **Launch & explainer media:** Added the 20 s launch video ([brag/brag.mp4](brag/brag.mp4)) with poster ([brag/brag.jpg](brag/brag.jpg)) and the 72 s animated explainer ([PPT'S/Visualec_Animated_Explainer.mp4](PPT'S/Visualec_Animated_Explainer.mp4)).
+- **Launch & explainer media:** Added the 20 s launch video ([brag/brag.mp4](brag/brag.mp4)), inline animated WebP preview ([brag/brag.webp](brag/brag.webp)), poster ([brag/brag.jpg](brag/brag.jpg)), and 72 s animated explainer ([PPT'S/Visualec_Animated_Explainer.mp4](PPT'S/Visualec_Animated_Explainer.mp4)).
 
 ## Verification
 
