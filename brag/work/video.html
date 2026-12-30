@@ -1,0 +1,1549 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>Visualec · Launch Film</title>
+  <link rel="stylesheet" href="../../frontend/src/styles.css" />
+  <style>
+    /* Photorealistic 1920x1080 stage layered directly on Visualec's styles.css */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: var(--bg);
+      color: #e8f0fa;
+      font-family: Manrope, "Segoe UI", system-ui, sans-serif;
+    }
+
+    #stage {
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    /* Disable CSS transitions/animations so every frame is strictly a pure function of t */
+    *, *::before, *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+
+    .scene {
+      display: none;
+      position: absolute;
+      inset: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+    }
+    .scene.active {
+      display: block;
+    }
+
+    /* Subtle photographic film grain & lens vignette over the entire film */
+    .film-grain {
+      position: absolute;
+      inset: -64px;
+      width: calc(100% + 128px);
+      height: calc(100% + 128px);
+      pointer-events: none;
+      opacity: 0.042;
+      mix-blend-mode: overlay;
+      z-index: 48;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+      background-size: 256px 256px;
+    }
+    .film-vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 46;
+      background: radial-gradient(ellipse at 50% 48%, transparent 56%, rgba(3, 8, 15, 0.56) 100%);
+    }
+
+    /* Full-bleed photographic background plate */
+    .bg-photo {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      pointer-events: none;
+    }
+
+    /* Subtle top telemetry HUD (Scenes 2–5) */
+    .hud-frame {
+      position: absolute;
+      top: 30px;
+      left: 56px;
+      right: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font: 500 13px "DM Mono", Consolas, monospace;
+      color: #9cb0c6;
+      letter-spacing: 1.4px;
+      text-transform: uppercase;
+      z-index: 30;
+      pointer-events: none;
+    }
+    .hud-frame .hud-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .hud-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 100px;
+      border: 1px solid rgba(56, 86, 118, 0.72);
+      background: rgba(8, 18, 30, 0.78);
+      backdrop-filter: blur(12px);
+      color: #e4eef9;
+      font: 500 12px "DM Mono", Consolas, monospace;
+      letter-spacing: 0.9px;
+    }
+    .hud-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan);
+    }
+    .hud-dot.green { background: var(--green); box-shadow: 0 0 10px var(--green); }
+
+    /* Honest provenance micro-label for generated representative imagery */
+    .visual-note {
+      position: absolute;
+      right: 28px;
+      bottom: 20px;
+      z-index: 32;
+      font: 500 10px "DM Mono", Consolas, monospace;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      color: rgba(186, 206, 228, 0.62);
+      background: rgba(6, 14, 24, 0.66);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 5px 10px;
+      border-radius: 6px;
+      backdrop-filter: blur(8px);
+    }
+
+    /* Bottom progress bar */
+    .timeline-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 4px;
+      background: rgba(31, 48, 68, 0.55);
+      z-index: 50;
+    }
+    .timeline-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--cyan), var(--green));
+      box-shadow: 0 0 14px rgba(34, 211, 238, 0.65);
+    }
+
+    /* ===================== SCENE 1: HARDWARE MACRO HOOK ===================== */
+    .s1-scrim {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(96deg, rgba(6, 14, 24, 0.94) 0%, rgba(6, 14, 24, 0.78) 42%, rgba(6, 14, 24, 0.28) 72%, rgba(6, 14, 24, 0.36) 100%),
+        linear-gradient(180deg, rgba(6, 14, 24, 0.45) 0%, transparent 25%, transparent 74%, rgba(6, 14, 24, 0.76) 100%);
+    }
+    .s1-content {
+      position: absolute;
+      left: 112px;
+      top: 0;
+      bottom: 0;
+      width: 980px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      z-index: 4;
+    }
+    .s1-eyebrow {
+      align-self: flex-start;
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 18px;
+      border-radius: 100px;
+      border: 1px solid rgba(34, 211, 238, 0.42);
+      background: rgba(8, 24, 38, 0.80);
+      backdrop-filter: blur(12px);
+      color: var(--cyan);
+      font: 500 14px "DM Mono", Consolas, monospace;
+      letter-spacing: 2.4px;
+      text-transform: uppercase;
+      margin-bottom: 30px;
+    }
+    .s1-title {
+      margin: 0;
+      font-size: 108px;
+      font-weight: 800;
+      letter-spacing: -4.4px;
+      line-height: 1.01;
+      color: #f4f9ff;
+      text-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
+    }
+    .s1-title .accent {
+      background: linear-gradient(120deg, var(--cyan) 0%, #57f2b7 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .s1-sub {
+      margin: 26px 0 38px;
+      font-size: 24px;
+      line-height: 1.48;
+      color: #c2d4e8;
+      max-width: 680px;
+      font-weight: 500;
+    }
+    .s1-chain {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font: 500 17px "DM Mono", Consolas, monospace;
+    }
+    .s1-node {
+      padding: 11px 18px;
+      border-radius: 11px;
+      border: 1px solid rgba(64, 96, 128, 0.55);
+      background: rgba(9, 20, 34, 0.82);
+      backdrop-filter: blur(12px);
+      color: #e8f0fa;
+    }
+    .s1-node.hi {
+      border-color: rgba(34, 211, 238, 0.55);
+      color: var(--cyan);
+      box-shadow: 0 0 26px rgba(34, 211, 238, 0.22);
+    }
+    .s1-arrow {
+      color: var(--green);
+      font-size: 20px;
+    }
+
+    /* Callout pins pointing to the real ESP32-S3 & 3-channel relay in hardware_hero.jpg */
+    .hw-pin {
+      position: absolute;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: rgba(8, 18, 30, 0.78);
+      border: 1px solid rgba(34, 211, 238, 0.40);
+      backdrop-filter: blur(12px);
+      font: 500 12px "DM Mono", Consolas, monospace;
+      color: #dcebf9;
+      letter-spacing: 0.7px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+    .hw-pin i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan);
+    }
+    .hw-pin.green { border-color: rgba(52, 211, 153, 0.45); }
+    .hw-pin.green i { background: var(--green); box-shadow: 0 0 10px var(--green); }
+
+    /* ===================== SCENE 2: REAL DASHBOARD REVEAL ===================== */
+    .s2-bg-blur {
+      position: absolute;
+      inset: -40px;
+      width: calc(100% + 80px);
+      height: calc(100% + 80px);
+      object-fit: cover;
+      filter: blur(26px) saturate(0.85) brightness(0.32);
+      pointer-events: none;
+    }
+    .s2-scrim {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 68% 12%, rgba(16, 60, 88, 0.34), rgba(6, 14, 24, 0.80) 68%);
+    }
+    .s2-wrap {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 72px 68px 46px;
+      z-index: 4;
+    }
+    .s2-caption {
+      width: 100%;
+      max-width: 1640px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .s2-caption h2 {
+      margin: 0;
+      font-size: 38px;
+      font-weight: 800;
+      letter-spacing: -1.5px;
+      color: #f4f9ff;
+    }
+    .s2-caption h2 span { color: var(--cyan); }
+    .s2-caption small {
+      font: 500 13px "DM Mono", Consolas, monospace;
+      color: #9bb2c9;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+    }
+    /* Realistic browser app frame */
+    .app-frame {
+      width: 1640px;
+      height: 882px;
+      border-radius: 18px;
+      border: 1px solid rgba(56, 86, 118, 0.65);
+      background: var(--bg);
+      box-shadow: 0 42px 100px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.05);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .win-chrome {
+      height: 36px;
+      flex: 0 0 36px;
+      background: #0a1522;
+      border-bottom: 1px solid #1a2b3e;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 14px;
+    }
+    .win-dots {
+      display: flex;
+      gap: 7px;
+    }
+    .win-dots span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #2b3c52;
+    }
+    .win-dots span:nth-child(1) { background: #e15759; opacity: 0.85; }
+    .win-dots span:nth-child(2) { background: #e5a93b; opacity: 0.85; }
+    .win-dots span:nth-child(3) { background: #3cbf7f; opacity: 0.85; }
+    .win-url {
+      margin: 0 auto;
+      padding: 4px 18px;
+      border-radius: 6px;
+      background: #060e18;
+      border: 1px solid #1a2b3e;
+      font: 500 11px "DM Mono", Consolas, monospace;
+      color: #93a7be;
+      letter-spacing: 0.4px;
+    }
+    .win-url b { color: var(--green); font-weight: 500; }
+    .app-frame .app-shell {
+      flex: 1;
+      min-height: 0;
+      height: auto;
+      grid-template-columns: 224px 1fr;
+    }
+    .app-frame .sidebar {
+      height: auto;
+      position: static;
+      padding: 22px 16px;
+    }
+    .app-frame main {
+      height: auto;
+      overflow: hidden;
+      background: radial-gradient(circle at 65% -15%, rgba(13, 53, 80, 0.58) 0, transparent 36%), var(--bg);
+    }
+    .app-frame .page {
+      padding: 20px 28px;
+      max-width: none;
+    }
+    .app-frame .topbar {
+      min-height: 54px;
+      margin-bottom: 14px;
+    }
+    .app-frame .topbar h1 { font-size: 26px; }
+    .app-frame .hero-grid {
+      grid-template-columns: minmax(0, 2.3fr) minmax(270px, 0.78fr);
+      gap: 14px;
+    }
+    .app-frame .panel-heading { height: 56px; }
+    .app-frame .feed-wrap {
+      aspect-ratio: auto;
+      height: 432px;
+      background: #040910;
+      position: relative;
+      overflow: hidden;
+    }
+    .room-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      display: block;
+    }
+    /* Realistic webcam subtle tint + barrel vignette inside feed-wrap */
+    .cam-optics {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(2, 6, 12, 0.48) 100%),
+        repeating-linear-gradient(0deg, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px, transparent 1px, transparent 3px);
+    }
+    .cam-osd-top {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 6;
+    }
+    .cam-chip {
+      padding: 5px 9px;
+      border-radius: 5px;
+      background: rgba(4, 11, 20, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #d6e6f6;
+      font: 500 10px "DM Mono", Consolas, monospace;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+      backdrop-filter: blur(8px);
+    }
+    .cam-chip .rec-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ff536a;
+      margin-right: 6px;
+      vertical-align: middle;
+      box-shadow: 0 0 8px #ff536a;
+    }
+    /* Zone overlay boxes locked onto real desk bays in room_view.jpg */
+    .ov-zone {
+      position: absolute;
+      top: 26%;
+      height: 66%;
+      pointer-events: none;
+      z-index: 3;
+      border-radius: 4px;
+    }
+    .ov-zone .ov-tag {
+      position: absolute;
+      top: -22px;
+      left: -1px;
+      padding: 3px 8px;
+      border-radius: 4px 4px 0 0;
+      font: 700 10px "DM Mono", Consolas, monospace;
+      letter-spacing: 0.7px;
+      color: #04121b;
+    }
+    /* ESP-DL detection box pixel-locked onto the engineer in left desk bay */
+    .det-box {
+      position: absolute;
+      border: 2.2px solid #34d399;
+      background: rgba(52, 211, 153, 0.08);
+      box-shadow: 0 0 18px rgba(52, 211, 153, 0.28);
+      z-index: 5;
+      pointer-events: none;
+    }
+    .det-box .det-tag {
+      position: absolute;
+      top: -22px;
+      left: -2px;
+      padding: 3px 8px;
+      border-radius: 3px 3px 0 0;
+      background: #34d399;
+      color: #041a12;
+      font: 700 10px "DM Mono", Consolas, monospace;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+    .det-box .det-anchor {
+      position: absolute;
+      left: 50%;
+      bottom: -5px;
+      width: 9px;
+      height: 9px;
+      transform: translateX(-50%);
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid #07111f;
+      box-shadow: 0 0 10px var(--cyan);
+    }
+
+    .app-frame .live-summary {
+      padding: 20px 22px;
+      justify-content: center;
+    }
+    .app-frame .pulse-orb {
+      width: 58px;
+      height: 58px;
+      margin-bottom: 12px;
+    }
+    .app-frame .live-summary > strong { font-size: 44px; }
+    .app-frame .load-meter { margin: 14px 0; }
+    .app-frame .live-summary dl { margin: 0 0 12px; }
+    .app-frame .live-summary dl div { padding: 8px 0; }
+    .app-frame .section-heading { margin: 14px 0 10px; }
+    .app-frame .section-heading h2 { font-size: 16px; }
+    .app-frame .zone-card { min-height: 140px; padding: 14px 16px; }
+    .app-frame .zone-stats { margin: 10px 0; }
+    .app-frame .appliance-row { padding-top: 10px; }
+
+    /* ===================== SCENE 3: PIPELINE & SLA ===================== */
+    .s3-scrim {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(180deg, rgba(6, 14, 24, 0.88) 0%, rgba(6, 14, 24, 0.80) 50%, rgba(6, 14, 24, 0.94) 100%),
+        linear-gradient(90deg, rgba(6, 14, 24, 0.65) 0%, rgba(6, 14, 24, 0.45) 55%, rgba(6, 14, 24, 0.88) 100%);
+    }
+    .s3-wrap {
+      position: absolute;
+      inset: 0;
+      padding: 96px 96px 60px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      z-index: 4;
+    }
+    .s3-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      margin-bottom: 36px;
+    }
+    .s3-head .eyebrow { font-size: 14px; letter-spacing: 2.6px; margin-bottom: 12px; }
+    .s3-head h2 {
+      margin: 0;
+      font-size: 68px;
+      font-weight: 800;
+      letter-spacing: -2.8px;
+      line-height: 1.04;
+      color: #f4f9ff;
+    }
+    .s3-head h2 span { color: var(--green); }
+    .s3-delta-pill {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-end;
+      padding: 16px 24px;
+      border-radius: 16px;
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      background: rgba(9, 32, 25, 0.86);
+      backdrop-filter: blur(12px);
+    }
+    .s3-delta-pill strong {
+      font: 700 44px "DM Mono", Consolas, monospace;
+      color: var(--green);
+      letter-spacing: -1.5px;
+      line-height: 1;
+    }
+    .s3-delta-pill span {
+      font: 500 13px "DM Mono", Consolas, monospace;
+      color: #a9e4cb;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-top: 6px;
+    }
+    .pipeline-wrap { position: relative; margin-bottom: 34px; }
+    .pipeline-track {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 24px;
+    }
+    .pipe-node {
+      padding: 20px 20px;
+      border-radius: 15px;
+      border: 1px solid rgba(49, 77, 108, 0.72);
+      background: rgba(11, 23, 38, 0.82);
+      backdrop-filter: blur(14px);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .pipe-node.lit {
+      border-color: var(--cyan);
+      background: rgba(12, 34, 52, 0.90);
+      box-shadow: 0 0 32px rgba(34, 211, 238, 0.22);
+    }
+    .pipe-node .pipe-idx {
+      font: 500 11px "DM Mono", Consolas, monospace;
+      color: var(--cyan);
+      letter-spacing: 1.4px;
+      text-transform: uppercase;
+    }
+    .pipe-node strong { font-size: 20px; font-weight: 700; color: #f0f6ff; letter-spacing: -0.4px; }
+    .pipe-node small { font: 500 12px "DM Mono", Consolas, monospace; color: #9ab0c8; }
+
+    .pipeline-bus { position: relative; height: 42px; margin-top: 12px; }
+    .pipeline-wire {
+      position: absolute; left: 10%; right: 10%; top: 50%; height: 3px;
+      background: rgba(45, 76, 108, 0.85); transform: translateY(-50%); border-radius: 3px;
+    }
+    .pipeline-wire-ticks {
+      position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px;
+    }
+    .pipeline-wire-ticks span { justify-self: center; width: 2px; height: 22px; background: rgba(56, 94, 132, 0.85); }
+    .pipeline-packet {
+      position: absolute; top: 50%; width: 164px; height: 32px; transform: translate(-50%, -50%);
+      border-radius: 100px;
+      background: linear-gradient(90deg, #0ea5b7, var(--cyan), #57f2b7);
+      box-shadow: 0 0 26px rgba(34, 211, 238, 0.72);
+      display: flex; align-items: center; justify-content: center;
+      font: 700 12px "DM Mono", Consolas, monospace; color: #03151d; letter-spacing: 0.6px; z-index: 2;
+    }
+
+    .bench-panel {
+      padding: 30px 38px;
+      border-radius: 18px;
+      border: 1px solid rgba(49, 77, 108, 0.72);
+      background: rgba(10, 22, 36, 0.84);
+      backdrop-filter: blur(16px);
+      margin-bottom: 24px;
+    }
+    .bench-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+    .bench-head strong { font-size: 20px; color: #eef5ff; }
+    .bench-head span { font: 500 13px "DM Mono", Consolas, monospace; color: #9cb0c6; letter-spacing: 0.8px; }
+    .bench-rows { position: relative; display: grid; gap: 20px; padding-right: 40px; }
+    .sla-marker {
+      position: absolute; top: -10px; bottom: -10px;
+      left: calc(250px + (100% - 290px) * (200 / 340));
+      border-left: 2px dashed rgba(245, 158, 11, 0.90);
+      z-index: 3;
+    }
+    .sla-marker-label {
+      position: absolute; top: -26px; left: 8px; white-space: nowrap;
+      font: 500 12px "DM Mono", Consolas, monospace; color: var(--amber); letter-spacing: 0.8px;
+    }
+    .bench-row { display: grid; grid-template-columns: 230px 1fr; align-items: center; gap: 20px; }
+    .bench-label strong { display: block; font-size: 18px; color: #e8f0fa; }
+    .bench-label small { display: block; font: 500 12px "DM Mono", Consolas, monospace; color: #8ea5bc; margin-top: 3px; }
+    .bench-track { height: 46px; border-radius: 10px; background: rgba(6, 14, 24, 0.85); border: 1px solid #1b2e44; overflow: hidden; }
+    .bench-bar {
+      height: 100%; width: 0%; border-radius: 9px;
+      display: flex; align-items: center; justify-content: flex-end; padding-right: 16px;
+      font: 700 20px "DM Mono", Consolas, monospace; white-space: nowrap;
+    }
+    .bench-bar.baseline { background: linear-gradient(90deg, #3a1f2b, #96384d); color: #ffe0e5; }
+    .bench-bar.optimized {
+      background: linear-gradient(90deg, #0b5d6c, var(--cyan), var(--green));
+      color: #03191d;
+      box-shadow: 0 0 28px rgba(52, 211, 153, 0.35);
+    }
+
+    .s3-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+    .s3-metrics .metric-card {
+      padding: 20px 22px; border-radius: 16px;
+      background: rgba(11, 23, 38, 0.82); backdrop-filter: blur(14px);
+    }
+    .s3-metrics .metric-card strong { font-size: 28px; font-family: "DM Mono", Consolas, monospace; letter-spacing: -0.8px; margin-top: 4px; }
+    .s3-metrics .metric-card p { font-size: 11px; letter-spacing: 1px; }
+    .s3-metrics .metric-card span { font-size: 12px; margin-top: 4px; color: #9ab0c8; }
+
+    /* ===================== SCENE 4: ZONE STUDIO ON REAL ROOM ===================== */
+    .s4-bg-blur {
+      position: absolute; inset: -40px; width: calc(100% + 80px); height: calc(100% + 80px);
+      object-fit: cover; filter: blur(22px) brightness(0.26); pointer-events: none;
+    }
+    .s4-wrap {
+      position: absolute; inset: 0; padding: 78px 80px 48px;
+      display: flex; flex-direction: column; justify-content: center; z-index: 4;
+    }
+    .s4-caption {
+      display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 18px;
+    }
+    .s4-caption h2 { margin: 0; font-size: 52px; font-weight: 800; letter-spacing: -2.1px; color: #f4f9ff; }
+    .s4-caption h2 span { color: var(--cyan); }
+    .s4-caption small { font: 500 13px "DM Mono", Consolas, monospace; color: #9cb2c9; letter-spacing: 1px; }
+    .s4-frame {
+      border-radius: 18px; border: 1px solid rgba(56, 86, 118, 0.65);
+      background: rgba(7, 17, 31, 0.94); padding: 24px 28px 28px;
+      box-shadow: 0 38px 90px rgba(0, 0, 0, 0.66);
+      position: relative; backdrop-filter: blur(16px);
+    }
+    .s4-frame .topbar { margin-bottom: 16px; min-height: 52px; }
+    .s4-frame .editor-layout { grid-template-columns: minmax(0, 2.35fr) 360px; gap: 18px; }
+    .s4-frame .canvas-feed { aspect-ratio: auto; height: 594px; position: relative; overflow: hidden; background: #040910; }
+    /* Softly feathered physical lighting overlay over Zone 1 desk bay (zero hard edge seam!) */
+    .z1-light-off {
+      position: absolute; left: 0; top: 0; width: 42%; height: 100%;
+      background: linear-gradient(90deg, rgba(4, 9, 18, 0.62) 0%, rgba(4, 9, 18, 0.56) 68%, transparent 100%);
+      pointer-events: none; z-index: 2;
+    }
+    .z1-light-bloom {
+      position: absolute; left: 1%; top: 4%; width: 33%; height: 70%;
+      background: radial-gradient(ellipse at 44% 18%, rgba(190, 240, 255, 0.24) 0%, rgba(56, 189, 248, 0.08) 46%, transparent 78%);
+      mix-blend-mode: screen;
+      pointer-events: none; z-index: 2;
+    }
+    .s4-frame .zone-shape { z-index: 4; }
+    .s4-frame .zone-shape .zone-resize-handle { opacity: 1; }
+    .s4-frame .zone-shape span.zone-shape-label {
+      font-size: 12px; padding: 5px 9px; font-family: "DM Mono", Consolas, monospace;
+    }
+    .s4-frame .zone-shape .zone-coords {
+      position: absolute; top: auto !important; left: auto !important;
+      bottom: 10px; right: 10px;
+      background: rgba(5, 13, 24, 0.90); color: #e2effc;
+      font: 500 12px "DM Mono", Consolas, monospace;
+      padding: 5px 9px; border-radius: 5px;
+      border: 1px solid rgba(34, 211, 238, 0.42);
+      pointer-events: none; backdrop-filter: blur(8px);
+    }
+    .log-toast {
+      position: absolute; right: 16px; bottom: 14px; z-index: 8;
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px; border-radius: 10px;
+      background: rgba(6, 22, 18, 0.90);
+      border: 1px solid rgba(52, 211, 153, 0.55);
+      color: #dcfce7;
+      font: 500 12px "DM Mono", Consolas, monospace;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(12px);
+    }
+    .sim-cursor {
+      position: absolute; width: 30px; height: 30px; z-index: 25;
+      pointer-events: none; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.72));
+    }
+    .cursor-ring {
+      position: absolute; left: -10px; top: -10px; width: 36px; height: 36px;
+      border-radius: 50%; border: 2px solid var(--green); opacity: 0;
+    }
+
+    /* ===================== SCENE 5: 4-TIER SAFETY ON RELAY MACRO ===================== */
+    .s5-scrim {
+      position: absolute; inset: 0;
+      background:
+        linear-gradient(180deg, rgba(6, 12, 22, 0.80) 0%, rgba(6, 12, 22, 0.72) 52%, rgba(6, 12, 22, 0.86) 100%),
+        radial-gradient(ellipse at 32% 82%, rgba(251, 78, 101, 0.16) 0%, transparent 55%);
+    }
+    .s5-red-pulse {
+      position: absolute; left: 26%; bottom: 4%; width: 520px; height: 320px;
+      background: radial-gradient(ellipse closest-side, rgba(251, 78, 101, 0.34), transparent 100%);
+      filter: blur(36px); pointer-events: none;
+    }
+    .s5-wrap {
+      position: absolute; inset: 0; padding: 94px 120px 60px;
+      display: flex; flex-direction: column; justify-content: center; z-index: 4;
+    }
+    .s5-head { margin-bottom: 34px; }
+    .s5-head .eyebrow { font-size: 14px; letter-spacing: 2.6px; margin-bottom: 12px; }
+    .s5-head h2 { margin: 0; font-size: 70px; font-weight: 800; letter-spacing: -2.8px; color: #f4f9ff; }
+    .s5-head h2 span { color: var(--red); }
+    .s5-head p { margin: 12px 0 0; font-size: 20px; color: #b9cae0; }
+    .tier-stack { display: grid; gap: 16px; }
+    .tier-row {
+      display: grid; grid-template-columns: 248px 1fr 232px; align-items: center; gap: 28px;
+      padding: 25px 32px; border-radius: 18px;
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(56, 84, 114, 0.52);
+      background: rgba(11, 22, 34, 0.78);
+    }
+    .tier-row.t1 {
+      background: rgba(42, 11, 18, 0.86);
+      border-color: rgba(251, 78, 101, 0.62);
+      box-shadow: 0 0 46px rgba(251, 78, 101, 0.24);
+    }
+    .tier-row.t2 { background: rgba(43, 28, 9, 0.84); border-color: rgba(245, 158, 11, 0.52); }
+    .tier-row.t3 { background: rgba(26, 26, 20, 0.82); border-color: rgba(217, 179, 54, 0.42); }
+    .tier-row.t4 { background: rgba(12, 34, 28, 0.82); border-color: rgba(52, 211, 153, 0.46); }
+    .tier-row .priority-tier-badge {
+      font-size: 14px; padding: 11px 16px; text-align: center;
+      border-radius: 10px; letter-spacing: 0.9px; white-space: nowrap;
+    }
+    .tier-info strong { display: block; font-size: 26px; font-weight: 800; letter-spacing: -0.6px; color: #f4f9ff; margin-bottom: 5px; }
+    .tier-info span { display: block; font-size: 16px; color: #c4d3e6; }
+    .tier-gpio {
+      justify-self: end; font: 500 14px "DM Mono", Consolas, monospace;
+      padding: 10px 16px; border-radius: 10px;
+      background: rgba(5, 12, 22, 0.76); border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #d7e7f7; text-align: center;
+    }
+    .tier-row.t1 .tier-gpio { color: #ff99a8; border-color: rgba(251, 78, 101, 0.5); }
+    .tier-row.t2 .tier-gpio { color: #fbbf24; border-color: rgba(245, 158, 11, 0.5); }
+    .tier-row.t3 .tier-gpio { color: #fcd34d; border-color: rgba(217, 179, 54, 0.45); }
+    .tier-row.t4 .tier-gpio { color: var(--green); border-color: rgba(52, 211, 153, 0.45); }
+
+    /* ===================== SCENE 6: OUTRO ===================== */
+    .s6-bg {
+      position: absolute; inset: -30px; width: calc(100% + 60px); height: calc(100% + 60px);
+      object-fit: cover; filter: blur(10px) brightness(0.26) saturate(0.8); pointer-events: none;
+    }
+    .s6-scrim {
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse at 50% 48%, rgba(7, 17, 31, 0.45) 0%, rgba(5, 11, 20, 0.90) 78%);
+    }
+    .s6-glow {
+      position: absolute; left: 50%; top: 45%; width: 1420px; height: 820px;
+      transform: translate(-50%, -50%);
+      background: radial-gradient(ellipse closest-side, rgba(34, 211, 238, 0.22) 0%, rgba(87, 242, 183, 0.08) 42%, transparent 100%);
+      filter: blur(44px); pointer-events: none;
+    }
+    .s6-center {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center; padding: 0 120px; z-index: 4;
+    }
+    .s6-mark {
+      width: 112px; height: 112px; border-radius: 30px;
+      display: grid; place-items: center; color: #041019;
+      background: linear-gradient(135deg, var(--cyan), #57f2b7);
+      box-shadow: 0 0 70px rgba(34, 211, 238, 0.50);
+      margin-bottom: 28px;
+    }
+    .s6-wordmark { margin: 0; font-size: 116px; font-weight: 800; letter-spacing: -4.6px; color: #f4f9ff; line-height: 1; }
+    .s6-sub { margin: 18px 0 40px; font: 500 18px "DM Mono", Consolas, monospace; color: var(--cyan); letter-spacing: 5.2px; text-transform: uppercase; }
+    .s6-punch { margin: 0; font-size: 38px; font-weight: 600; letter-spacing: -1px; color: #dce9f8; }
+    .s6-stack { margin-top: 48px; display: flex; gap: 14px; font: 500 15px "DM Mono", Consolas, monospace; color: #a7bed6; }
+    .s6-stack span {
+      padding: 9px 16px; border-radius: 100px; border: 1px solid rgba(56, 86, 118, 0.6);
+      background: rgba(10, 22, 36, 0.72); backdrop-filter: blur(12px);
+    }
+    .s6-footer {
+      position: absolute; bottom: 42px; left: 0; right: 0; text-align: center; z-index: 4;
+      font: 500 13px "DM Mono", Consolas, monospace; color: #71879f; letter-spacing: 1.8px; text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <!-- Top telemetry HUD (Scenes 2–5) -->
+    <div class="hud-frame" id="hudFrame">
+      <div class="hud-left">
+        <span class="hud-badge"><span class="hud-dot green"></span>visualec_esp32s3_1</span>
+        <span>ESP-DL INT8 · VEC1 RGB565</span>
+      </div>
+      <div id="hudRight">01 · LIVE COMMAND CENTER</div>
+    </div>
+
+    <!-- ================= SCENE 1: REAL HARDWARE HOOK (0.0 – 3.0s) ================= -->
+    <section class="scene" id="scene1">
+      <img class="bg-photo" id="s1Photo" src="assets/hardware_hero.jpg" alt="ESP32-S3 wired to 3-channel relay module" />
+      <div class="s1-scrim"></div>
+      <div class="s1-content" id="s1Content">
+        <div class="s1-eyebrow" id="s1Eye"><span class="hud-dot"></span>REAL HARDWARE ONLY</div>
+        <h1 class="s1-title" id="s1Title">No cloud.<br /><span class="accent">No fake frames.</span></h1>
+        <p class="s1-sub" id="s1Sub">On-device INT8 person detection and deterministic relay control for real cameras and physical loads.</p>
+        <div class="s1-chain" id="s1Chain">
+          <span class="s1-node">Logitech C270</span>
+          <span class="s1-arrow">→</span>
+          <span class="s1-node hi">ESP32-S3 N16R8</span>
+          <span class="s1-arrow">→</span>
+          <span class="s1-node">Relay GPIO</span>
+        </div>
+      </div>
+      <div class="hw-pin" id="s1PinEsp" style="right: 330px; bottom: 132px;"><i></i>ESP32-S3 N16R8 · 240 MHz</div>
+      <div class="hw-pin green" id="s1PinRelay" style="right: 112px; top: 214px;"><i></i>3-CH RELAY · GPIO 4 / 5 / 18</div>
+      <div class="visual-note">Representative hardware visual</div>
+    </section>
+
+    <!-- ================= SCENE 2: REAL COMMAND CENTER + LAB FEED (3.0 – 6.5s) ================= -->
+    <section class="scene" id="scene2">
+      <img class="s2-bg-blur" src="assets/c270_lens.jpg" alt="" />
+      <div class="s2-scrim"></div>
+      <div class="s2-wrap" id="s2Wrap">
+        <div class="s2-caption">
+          <h2><span>Visualec</span> — edge-vision room control</h2>
+          <small>24 Hz tracking · 4-tier hardware safety</small>
+        </div>
+        <div class="app-frame">
+          <div class="win-chrome">
+            <div class="win-dots"><span></span><span></span><span></span></div>
+            <div class="win-url"><b>●</b>&nbsp; localhost:5173 &nbsp;·&nbsp; Visualec · Adaptive Grid Control</div>
+          </div>
+          <div class="app-shell">
+            <aside class="sidebar">
+              <div class="brand">
+                <span>
+                  <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                </span>
+                <div><strong>visualec</strong><small>adaptive grid</small></div>
+              </div>
+              <nav>
+                <button class="active">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                  <span>Live control</span>
+                </button>
+                <button>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/></svg>
+                  <span>Zone studio</span>
+                </button>
+                <button>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                  <span>Energy analytics</span>
+                </button>
+                <button>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+                  <span>Event log</span>
+                </button>
+                <button>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09A1.65 1.65 0 0 0 9 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <span>Settings</span>
+                </button>
+              </nav>
+              <div class="sidebar-foot">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                <div><strong>Live telemetry</strong><span>WebSocket /ws/edge</span></div>
+              </div>
+            </aside>
+            <main>
+              <div class="page">
+                <header class="topbar">
+                  <div>
+                    <p class="eyebrow">ROOM CONTROL / EDGE COMMAND</p>
+                    <h1>Energy command center</h1>
+                  </div>
+                  <div class="top-actions">
+                    <span class="status-pill good"><span class="status-dot"></span>Tier 4: Automatic Occupancy</span>
+                    <span class="status-pill good"><span class="status-dot"></span>ESP-DL online</span>
+                    <button class="emergency">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      Emergency stop
+                    </button>
+                  </div>
+                </header>
+
+                <section class="hero-grid">
+                  <article class="camera-panel panel">
+                    <div class="panel-heading">
+                      <div>
+                        <span class="live-dot"></span>
+                        <div>
+                          <strong>Camera · Main lab</strong>
+                          <small>24 FPS temporal tracking · sparse ESP-DL correction</small>
+                        </div>
+                      </div>
+                      <div class="camera-badges">
+                        <span>24.0 FPS</span>
+                        <span>1 person</span>
+                      </div>
+                    </div>
+                    <div class="feed-wrap">
+                      <img class="room-img" id="s2RoomImg" src="assets/room_view.jpg" alt="Representative three-bay electronics lab view" />
+                      <div class="cam-optics"></div>
+
+                      <!-- Normalized polygon zone overlays aligned to the 3 real desks -->
+                      <div class="ov-zone" style="left:2.8%; width:29.8%; border:2px solid #22d3ee; background:rgba(34,211,238,0.06);">
+                        <span class="ov-tag" style="background:#22d3ee;">ZONE 1 · OCCUPIED</span>
+                      </div>
+                      <div class="ov-zone" style="left:35.8%; width:28.4%; border:1.6px dashed rgba(52,211,153,0.72); background:rgba(52,211,153,0.02);">
+                        <span class="ov-tag" style="background:#34d399;">ZONE 2 · VACANT</span>
+                      </div>
+                      <div class="ov-zone" style="left:67.2%; width:30.0%; border:1.6px dashed rgba(245,158,11,0.72); background:rgba(245,158,11,0.02);">
+                        <span class="ov-tag" style="background:#f59e0b;">ZONE 3 · VACANT</span>
+                      </div>
+
+                      <!-- Pixel-locked ESP-DL detection box on the real engineer in Zone 1 -->
+                      <div class="det-box" id="s2DetBox" style="left:8.8%; top:42.5%; width:14.4%; height:44.0%;">
+                        <span class="det-tag">PERSON · INT8 · 0.89</span>
+                        <span class="det-anchor"></span>
+                      </div>
+
+                      <div class="cam-osd-top">
+                        <span class="cam-chip"><span class="rec-dot"></span>C270 · 1280×720 → 288×160 VEC1</span>
+                        <span class="cam-chip" id="s2FrameHud">frame=0237 · crc32=ok</span>
+                      </div>
+                      <div class="feed-status" style="font-size:9px; opacity:0.82;">Illustrative room preview · ESP-DL INT8</div>
+                    </div>
+                  </article>
+
+                  <aside class="live-summary panel">
+                    <div class="pulse-orb">
+                      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                      <span></span>
+                    </div>
+                    <p>Prototype rated load</p>
+                    <strong>9<small> W</small></strong>
+                    <span>Active relay draw (rated)</span>
+                    <div class="load-meter"><i id="s2Meter" style="width:33%"></i></div>
+                    <dl>
+                      <div><dt>Occupied zones</dt><dd>1 / 3</dd></div>
+                      <div><dt>Relays active</dt><dd>1 / 3</dd></div>
+                      <div><dt>Edge inference</dt><dd class="good-color">126 ms</dd></div>
+                      <div><dt>Round trip SLA</dt><dd class="good-color">148 ms ✓</dd></div>
+                      <div><dt>State priority</dt><dd class="good-color">Tier 4</dd></div>
+                    </dl>
+                    <span class="status-pill good"><span class="status-dot"></span>Telemetry live</span>
+                  </aside>
+                </section>
+
+                <section class="section-heading">
+                  <div>
+                    <p class="eyebrow">OCCUPANCY GRID · 4-TIER PRIORITY DISPATCH</p>
+                    <h2>Zone activity &amp; relay circuits</h2>
+                  </div>
+                  <div class="section-meta-tags">
+                    <span class="sla-tag">SLA: p95 ≤ 200 ms</span>
+                    <span class="timing-tag">ESP32 Monotonic Timing Guards</span>
+                  </div>
+                </section>
+
+                <section class="zone-grid">
+                  <article class="zone-card occupied">
+                    <div class="zone-head">
+                      <span class="zone-swatch" style="background:#22d3ee"></span>
+                      <div><p>Zone 1</p><strong>Occupied</strong></div>
+                      <div class="zone-head-badges">
+                        <span class="priority-tier-badge tone-good">Tier 4: Auto Active</span>
+                        <span class="people-count">1</span>
+                      </div>
+                    </div>
+                    <div class="zone-stats"><span>Relay 1 · GPIO 4</span><span>9W rated</span></div>
+                    <div class="appliance-row">
+                      <div class="appliance-meta">
+                        <span class="power-icon on">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                        </span>
+                        <div class="appliance-info">
+                          <div class="appliance-title"><strong>Zone 1 Load</strong><span class="wattage-tag">9W</span></div>
+                          <small>Powered · ESP-DL box confirmed</small>
+                        </div>
+                      </div>
+                      <div class="segmented"><button class="selected">On</button><button>Off</button></div>
+                    </div>
+                  </article>
+
+                  <article class="zone-card">
+                    <div class="zone-head">
+                      <span class="zone-swatch" style="background:#34d399"></span>
+                      <div><p>Zone 2</p><strong>Vacant</strong></div>
+                      <div class="zone-head-badges">
+                        <span class="priority-tier-badge tone-neutral">Tier 4: Standby</span>
+                        <span class="people-count">0</span>
+                      </div>
+                    </div>
+                    <div class="zone-stats"><span>Relay 2 · GPIO 5</span><span>9W rated</span></div>
+                    <div class="appliance-row">
+                      <div class="appliance-meta">
+                        <span class="power-icon">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                        </span>
+                        <div class="appliance-info">
+                          <div class="appliance-title"><strong>Zone 2 Load</strong><span class="wattage-tag">9W</span></div>
+                          <small>Standby · debounce guard active</small>
+                        </div>
+                      </div>
+                      <div class="segmented"><button>On</button><button class="selected">Off</button></div>
+                    </div>
+                  </article>
+
+                  <article class="zone-card">
+                    <div class="zone-head">
+                      <span class="zone-swatch" style="background:#f59e0b"></span>
+                      <div><p>Zone 3</p><strong>Vacant</strong></div>
+                      <div class="zone-head-badges">
+                        <span class="priority-tier-badge tone-neutral">Tier 4: Standby</span>
+                        <span class="people-count">0</span>
+                      </div>
+                    </div>
+                    <div class="zone-stats"><span>Relay 3 · GPIO 18</span><span>9W rated</span></div>
+                    <div class="appliance-row">
+                      <div class="appliance-meta">
+                        <span class="power-icon">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+                        </span>
+                        <div class="appliance-info">
+                          <div class="appliance-title"><strong>Zone 3 Load</strong><span class="wattage-tag">9W</span></div>
+                          <small>Standby · debounce guard active</small>
+                        </div>
+                      </div>
+                      <div class="segmented"><button>On</button><button class="selected">Off</button></div>
+                    </div>
+                  </article>
+                </section>
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SCENE 3: PIPELINE & SLA (6.5 – 11.0s) ================= -->
+    <section class="scene" id="scene3">
+      <img class="bg-photo" id="s3Photo" src="assets/c270_lens.jpg" alt="USB webcam optics overlooking lab" />
+      <div class="s3-scrim"></div>
+      <div class="s3-wrap" id="s3Wrap">
+        <div class="s3-head">
+          <div>
+            <p class="eyebrow">ZERO-BOTTLENECK EDGE PIPELINE · OBSERVED HARDWARE SAMPLE</p>
+            <h2>Half the latency. <span>On the chip.</span></h2>
+          </div>
+          <div class="s3-delta-pill">
+            <strong>−151 ms</strong>
+            <span>299 ms → ~148 ms round-trip</span>
+          </div>
+        </div>
+
+        <div class="pipeline-wrap">
+          <div class="pipeline-track">
+            <div class="pipe-node" id="pn0"><span class="pipe-idx">01 · Capture</span><strong>Logitech C270</strong><small>1280×720 @ 24 FPS</small></div>
+            <div class="pipe-node" id="pn1"><span class="pipe-idx">02 · Encode</span><strong>VEC1 + CRC32</strong><small>288×160 · 92,160 B</small></div>
+            <div class="pipe-node" id="pn2"><span class="pipe-idx">03 · Core 1</span><strong>ESP32-S3 INT8</strong><small>ESP-DL · 126 ms</small></div>
+            <div class="pipe-node" id="pn3"><span class="pipe-idx">04 · Track</span><strong>Optical Flow</strong><small>IoU · 24 Hz output</small></div>
+            <div class="pipe-node" id="pn4"><span class="pipe-idx">05 · Actuate</span><strong>Relay GPIO</strong><small>GPIO 4 / 5 / 18</small></div>
+          </div>
+          <div class="pipeline-bus">
+            <div class="pipeline-wire-ticks"><span></span><span></span><span></span><span></span><span></span></div>
+            <div class="pipeline-wire"></div>
+            <div class="pipeline-packet" id="s3Packet">VEC1 · RGB565</div>
+          </div>
+        </div>
+
+        <div class="bench-panel">
+          <div class="bench-head">
+            <strong>End-to-End Round-Trip Latency (Baseline vs Optimized)</strong>
+            <span>Acceptance Gate: p95 ≤ 200 ms</span>
+          </div>
+          <div class="bench-rows">
+            <div class="sla-marker"><span class="sla-marker-label">SLA GATE · 200 ms</span></div>
+            <div class="bench-row">
+              <div class="bench-label"><strong>Baseline pipeline</strong><small>Software CRC32 · 4 KB WS</small></div>
+              <div class="bench-track"><div class="bench-bar baseline" id="barBase">299 ms</div></div>
+            </div>
+            <div class="bench-row">
+              <div class="bench-label"><strong>Optimized pipeline</strong><small>ROM CRC32 · PSRAM ping-pong</small></div>
+              <div class="bench-track"><div class="bench-bar optimized" id="barOpt">~148 ms ✓</div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="s3-metrics">
+          <article class="metric-card tone-good" id="mc0">
+            <div class="metric-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+            <div><p>ROM CRC32</p><strong>~1.2 ms</strong><span>Down from ~40 ms on 92 KB</span></div>
+          </article>
+          <article class="metric-card tone-good" id="mc1">
+            <div class="metric-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg></div>
+            <div><p>ESP-DL INT8</p><strong>8 FPS</strong><span>126 ms compute capacity</span></div>
+          </article>
+          <article class="metric-card tone-good" id="mc2">
+            <div class="metric-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg></div>
+            <div><p>Model artifact</p><strong>435 KB</strong><span>25% of FP32 scalar storage</span></div>
+          </article>
+          <article class="metric-card tone-good" id="mc3">
+            <div class="metric-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+            <div><p>Protocol errors</p><strong>0 err</strong><span>4.58 MB free OPI PSRAM</span></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SCENE 4: ZONE STUDIO ON REAL ROOM (11.0 – 14.5s) ================= -->
+    <section class="scene" id="scene4">
+      <img class="s4-bg-blur" src="assets/hardware_hero.jpg" alt="" />
+      <div class="s4-wrap" id="s4Wrap">
+        <div class="s4-caption">
+          <h2>Draw zones. <span>Drive relays.</span></h2>
+          <small>Mouse-driven normalized polygons · 8 resize handles</small>
+        </div>
+        <div class="s4-frame" id="s4Frame">
+          <header class="topbar">
+            <div><p class="eyebrow">SPATIAL INTELLIGENCE</p><h1>Zone studio</h1></div>
+            <div class="top-actions">
+              <button class="button ghost">Reset</button>
+              <button class="button primary" id="s4SaveBtn">Save layout</button>
+            </div>
+          </header>
+
+          <div class="editor-layout">
+            <section class="editor-canvas panel">
+              <div class="panel-heading">
+                <div><strong>Move and resize zones</strong><small>Drag inside to move · drag borders or corners to resize</small></div>
+                <span class="status-pill good" id="s4StatusPill"><span class="status-dot"></span>Editing Zone 1</span>
+              </div>
+              <div class="canvas-feed" id="s4Canvas">
+                <img class="room-img" src="assets/room_view.jpg" alt="Representative lab view in Zone Studio" />
+                <div class="cam-optics"></div>
+                <!-- Physical Zone 1 overhead lighting toggles OFF -> ON when Relay 1 actuates! -->
+                <div class="z1-light-off" id="s4DarkMask"></div>
+                <div class="z1-light-bloom" id="s4LightBloom"></div>
+
+                <!-- Real .zone-shape markup with 8 .zone-resize-handle elements -->
+                <div class="zone-shape selected" id="s4Zone1" style="left:2.8%; top:24%; width:24%; height:50%; border-color:#22d3ee; background:rgba(34,211,238,0.12); color:#22d3ee;">
+                  <span class="zone-shape-label" style="background:#22d3ee">Zone 1 · Desk</span>
+                  <div class="zone-resize-handle" data-handle="n"></div>
+                  <div class="zone-resize-handle" data-handle="ne"></div>
+                  <div class="zone-resize-handle" data-handle="e"></div>
+                  <div class="zone-resize-handle" data-handle="se"></div>
+                  <div class="zone-resize-handle" data-handle="s"></div>
+                  <div class="zone-resize-handle" data-handle="sw"></div>
+                  <div class="zone-resize-handle" data-handle="w"></div>
+                  <div class="zone-resize-handle" data-handle="nw"></div>
+                  <div class="zone-coords" id="s4Coords">x:0.03–0.27 · y:0.24–0.74</div>
+                </div>
+
+                <div class="zone-shape" style="left:35.8%; top:24%; width:28.4%; height:67%; border-color:#34d399; background:rgba(52,211,153,0.06); color:#34d399;">
+                  <span class="zone-shape-label" style="background:#34d399">Zone 2</span>
+                </div>
+                <div class="zone-shape" style="left:67.2%; top:24%; width:30.0%; height:67%; border-color:#f59e0b; background:rgba(245,158,11,0.06); color:#f59e0b;">
+                  <span class="zone-shape-label" style="background:#f59e0b">Zone 3</span>
+                </div>
+
+                <div class="log-toast" id="s4Toast">
+                  <span class="hud-dot green"></span>
+                  <span>GPIO 4 ACK · STATE=ON · rev 4 · elapsed 18 ms</span>
+                </div>
+              </div>
+            </section>
+
+            <aside class="inspector panel">
+              <div class="panel-heading"><div><strong>Zone inspector</strong><small>Editing zone 1</small></div></div>
+              <div class="form-stack">
+                <label>Name<input type="text" value="Zone 1 · Lab Desk" readonly /></label>
+                <label>Geometry<input type="text" value="Normalized Polygon" readonly /></label>
+                <label>Mapped Relay IDs<input type="text" value="1 (GPIO 4 · active-LOW)" readonly /></label>
+                <div class="zone-card occupied" id="s4RelayCard" style="min-height:auto; padding:14px;">
+                  <div class="zone-head">
+                    <span class="zone-swatch" style="background:#22d3ee; height:26px"></span>
+                    <div><p>Zone 1 output</p><strong id="s4RelayState">Pending save…</strong></div>
+                  </div>
+                  <div class="appliance-row" style="margin-top:12px; padding-top:10px;">
+                    <span id="s4RelayBadge" class="priority-tier-badge tone-neutral">Relay 1 · Standby</span>
+                    <span style="font:500 11px 'DM Mono', monospace; color:var(--muted)">rev 4</span>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+          <div class="sim-cursor" id="s4Cursor">
+            <div class="cursor-ring" id="s4Ring"></div>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="#ffffff" stroke="#041019" stroke-width="1.6"><path d="M4 3l16 9-7 2-3 7z"/></svg>
+          </div>
+        </div>
+      </div>
+      <div class="visual-note">Illustrative room preview · Simulated relay light response</div>
+    </section>
+
+    <!-- ================= SCENE 5: 4-TIER SAFETY ON RELAY MACRO (14.5 – 17.5s) ================= -->
+    <section class="scene" id="scene5">
+      <img class="bg-photo" id="s5Photo" src="assets/relay_closeup.jpg" alt="Industrial 3-channel relay PCB macro" />
+      <div class="s5-scrim"></div>
+      <div class="s5-red-pulse" id="s5Pulse"></div>
+      <div class="s5-wrap" id="s5Wrap">
+        <div class="s5-head">
+          <p class="eyebrow">DETERMINISTIC RELAY AUTHORITY · ESP32-S3 MONOTONIC TIME</p>
+          <h2>4-tier safety <span>on the chip.</span></h2>
+          <p>Higher priority always wins. No WebSocket I/O inside the relay timing loop.</p>
+        </div>
+        <div class="tier-stack">
+          <article class="tier-row t1" id="tr1">
+            <span class="priority-tier-badge tone-danger">TIER 1 · HIGHEST</span>
+            <div class="tier-info"><strong>Emergency Stop · NVS Latched</strong><span>Persisted across reboots. Locks every relay OFF until explicit operator reset.</span></div>
+            <div class="tier-gpio">ALL RELAYS → OFF<br/>LOCKED</div>
+          </article>
+          <article class="tier-row t2" id="tr2">
+            <span class="priority-tier-badge tone-warn">TIER 2 · FAIL-SAFE</span>
+            <div class="tier-info"><strong>Safe-OFF · Link / Camera Loss</strong><span>Missing occupancy freezes new ON decisions immediately. 30 s timeout forces OFF.</span></div>
+            <div class="tier-gpio">AUTO → OFF<br/>30s WATCHDOG</div>
+          </article>
+          <article class="tier-row t3" id="tr3">
+            <span class="priority-tier-badge tone-warn">TIER 3 · MANUAL</span>
+            <div class="tier-info"><strong>Temporary Manual Override</strong><span>Dashboard ON/OFF toggle supersedes auto, then reverts on device monotonic timer.</span></div>
+            <div class="tier-gpio">TEMP HOLD<br/>AUTO-REVERT</div>
+          </article>
+          <article class="tier-row t4" id="tr4">
+            <span class="priority-tier-badge tone-good">TIER 4 · AUTO</span>
+            <div class="tier-info"><strong>Automatic Occupancy Dispatch</strong><span>Confirmed ESP-DL bounding boxes with single-shot activation &amp; deactivation debounce.</span></div>
+            <div class="tier-gpio">GPIO 4 / 5 / 18<br/>ACK AFTER APPLY</div>
+          </article>
+        </div>
+      </div>
+      <div class="visual-note">Representative hardware visual</div>
+    </section>
+
+    <!-- ================= SCENE 6: OUTRO (17.5 – 20.0s) ================= -->
+    <section class="scene" id="scene6">
+      <img class="s6-bg" src="assets/hardware_hero.jpg" alt="" />
+      <div class="s6-scrim"></div>
+      <div class="s6-glow" id="s6Glow"></div>
+      <div class="s6-center">
+        <div class="s6-mark" id="s6Mark">
+          <svg width="56" height="56" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        </div>
+        <h1 class="s6-wordmark" id="s6Word">visualec</h1>
+        <p class="s6-sub" id="s6Sub">ADAPTIVE GRID CONTROL</p>
+        <p class="s6-punch" id="s6Punch">Physical hardware. Measured latency. Zero fallbacks.</p>
+        <div class="s6-stack" id="s6Stack">
+          <span>ESP-IDF 5.3+</span>
+          <span>ESP-DL INT8</span>
+          <span>FastAPI + WebSocket</span>
+          <span>React + Zone Studio</span>
+        </div>
+      </div>
+      <div class="s6-footer" id="s6Foot">VISUALEC · © 2026</div>
+    </section>
+
+    <div class="film-vignette"></div>
+    <div class="film-grain" id="filmGrain"></div>
+    <div class="timeline-bar"><div class="timeline-fill" id="timelineFill"></div></div>
+  </div>
+
+  <script>
+    const DURATION = 20.0;
+    const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+    const prog = (t, t0, t1) => clamp((t - t0) / Math.max(t1 - t0, 1e-6));
+    const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+    const easeOutBack = (x) => {
+      const c1 = 1.45, c3 = c1 + 1;
+      return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+    };
+    const easeInOut = (x) => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+
+    const el = (id) => document.getElementById(id);
+    const scenes = ["scene1", "scene2", "scene3", "scene4", "scene5", "scene6"].map(el);
+
+    function showScene(idx) {
+      scenes.forEach((s, i) => s.classList.toggle("active", i === idx));
+    }
+
+    window.setTime = function (t) {
+      t = clamp(t, 0, DURATION);
+      el("timelineFill").style.width = `${(t / DURATION) * 100}%`;
+
+      // Subtle deterministic film grain jitter per frame (30 fps cinema texture)
+      const fIdx = Math.floor(t * 30);
+      const gx = ((fIdx * 73) % 64) - 32;
+      const gy = ((fIdx * 137) % 64) - 32;
+      el("filmGrain").style.transform = `translate(${gx}px, ${gy}px)`;
+
+      // Strict staggered scene switching (zero crossfade double-exposure)
+      const activeIdx =
+        t < 3.0 ? 0 :
+        t < 6.5 ? 1 :
+        t < 11.0 ? 2 :
+        t < 14.5 ? 3 :
+        t < 17.5 ? 4 : 5;
+      showScene(activeIdx);
+
+      // Top telemetry HUD (Scenes 2–5)
+      const hud = el("hudFrame");
+      if (activeIdx >= 1 && activeIdx <= 4) {
+        const hudFade =
+          t < 3.25 ? easeOut(prog(t, 3.0, 3.25)) :
+          t > 17.2 ? 1 - easeOut(prog(t, 17.2, 17.45)) : 1;
+        hud.style.display = "flex";
+        hud.style.opacity = hudFade;
+        const labels = ["", "01 · LIVE COMMAND CENTER", "02 · EDGE PIPELINE & SLA", "03 · ZONE STUDIO", "04 · FAIL-SAFE PRIORITY"];
+        el("hudRight").textContent = labels[activeIdx];
+      } else {
+        hud.style.display = "none";
+      }
+
+      // ---- SCENE 1: REAL HARDWARE HOOK (0.0 – 3.0s) ----
+      if (activeIdx === 0) {
+        const exit = easeInOut(prog(t, 2.72, 2.98));
+        const eyeIn = easeOut(prog(t, 0.04, 0.30));
+        const titleIn = easeOut(prog(t, 0.06, 0.44));
+        const subIn = easeOut(prog(t, 0.25, 0.62));
+        const chainIn = easeOut(prog(t, 0.40, 0.78));
+        const pinIn = easeOut(prog(t, 0.55, 0.95));
+
+        const kb = prog(t, 0.0, 3.0);
+        el("s1Photo").style.transform = `scale(${1.03 + 0.075 * kb}) translateX(${-18 * kb}px)`;
+        el("s1Photo").style.opacity = 1 - exit;
+        el("s1Content").style.opacity = 1 - exit;
+        el("s1Content").style.transform = `translateY(${-22 * exit}px)`;
+        el("s1Eye").style.opacity = eyeIn;
+        el("s1Eye").style.transform = `translateY(${(1 - eyeIn) * 14}px)`;
+        el("s1Title").style.opacity = titleIn;
+        el("s1Title").style.transform = `translateY(${(1 - titleIn) * 26}px)`;
+        el("s1Sub").style.opacity = subIn;
+        el("s1Sub").style.transform = `translateY(${(1 - subIn) * 18}px)`;
+        el("s1Chain").style.opacity = chainIn;
+        el("s1Chain").style.transform = `translateY(${(1 - chainIn) * 16}px)`;
+        el("s1PinEsp").style.opacity = pinIn * (1 - exit);
+        el("s1PinRelay").style.opacity = easeOut(prog(t, 0.72, 1.08)) * (1 - exit);
+      }
+
+      // ---- SCENE 2: COMMAND CENTER + REAL LAB FEED (3.0 – 6.5s) ----
+      if (activeIdx === 1) {
+        const enter = easeOut(prog(t, 3.02, 3.50));
+        const exit = easeInOut(prog(t, 6.20, 6.48));
+        el("s2Wrap").style.opacity = enter * (1 - exit);
+        el("s2Wrap").style.transform = `translateY(${(1 - enter) * 30 - exit * 24}px) scale(${0.97 + 0.03 * enter - 0.02 * exit})`;
+
+        // Subtle live frame counter & tiny realistic jitter on detection box (sub-pixel tracking feel)
+        const frameNum = 237 + Math.floor((t - 3.0) * 24);
+        el("s2FrameHud").textContent = `frame=${String(frameNum).padStart(4, "0")} · crc32=ok`;
+        const jx = Math.sin(t * 7.3) * 0.14;
+        const jy = Math.cos(t * 5.9) * 0.16;
+        el("s2DetBox").style.left = `${(8.8 + jx).toFixed(2)}%`;
+        el("s2DetBox").style.top = `${(42.5 + jy).toFixed(2)}%`;
+        el("s2Meter").style.width = `${(18 + 15 * easeOut(prog(t, 3.2, 4.1))).toFixed(1)}%`;
+      }
+
+      // ---- SCENE 3: PIPELINE & SLA (6.5 – 11.0s) ----
+      if (activeIdx === 2) {
+        const enter = easeOut(prog(t, 6.52, 6.92));
+        const exit = easeInOut(prog(t, 10.68, 10.98));
+        el("s3Wrap").style.opacity = enter * (1 - exit);
+        el("s3Wrap").style.transform = `translateY(${(1 - enter) * 26 - exit * 22}px)`;
+
+        const kb = prog(t, 6.5, 11.0);
+        el("s3Photo").style.transform = `scale(${1.02 + 0.07 * kb}) translateX(${-16 * kb}px)`;
+        el("s3Photo").style.opacity = enter * (1 - exit);
+
+        // VEC1 packet travels smoothly along dedicated bus line underneath cards
+        const pProg = ((t - 6.6) % 2.15) / 2.15;
+        const pNorm = clamp(pProg * 1.15);
+        el("s3Packet").style.left = `${10 + pNorm * 80}%`;
+        el("s3Packet").style.opacity = pNorm < 0.96 ? 1 : 0;
+        const litNode = Math.min(4, Math.floor(pNorm * 5));
+        for (let i = 0; i < 5; i++) el("pn" + i).classList.toggle("lit", i === litNode);
+
+        // Latency bars animate in
+        const baseP = easeOut(prog(t, 7.1, 7.85));
+        const optP = easeOut(prog(t, 7.8, 8.45));
+        el("barBase").style.width = `${(299 / 340) * 100 * baseP}%`;
+        el("barBase").textContent = `${Math.round(299 * baseP)} ms`;
+        el("barOpt").style.width = `${(148 / 340) * 100 * optP}%`;
+        el("barOpt").textContent = optP > 0.92 ? "~148 ms ✓" : `${Math.round(148 * optP)} ms`;
+
+        [8.75, 9.0, 9.25, 9.5].forEach((ts, idx) => {
+          const mp = easeOutBack(prog(t, ts, ts + 0.32));
+          const card = el("mc" + idx);
+          card.style.opacity = clamp(prog(t, ts, ts + 0.22));
+          card.style.transform = `translateY(${(1 - mp) * 20}px) scale(${0.94 + 0.06 * mp})`;
+        });
+      }
+
+      // ---- SCENE 4: ZONE STUDIO OVER REAL ROOM FEED (11.0 – 14.5s) ----
+      if (activeIdx === 3) {
+        const enter = easeOut(prog(t, 11.02, 11.42));
+        const exit = easeInOut(prog(t, 14.18, 14.48));
+        el("s4Wrap").style.opacity = enter * (1 - exit);
+        el("s4Wrap").style.transform = `translateY(${(1 - enter) * 26 - exit * 22}px)`;
+
+        // Drag Zone 1 SE corner from (26.8%, 74%) to (32.6%, 91%) framing the entire left desk + engineer
+        const dragP = easeInOut(prog(t, 11.75, 12.55));
+        const zW = 24 + 5.8 * dragP;  // 24% -> 29.8% (ends at 32.6%, clean gap before Zone 2 at 35.8%)
+        const zH = 50 + 17 * dragP;   // 50% -> 67%  (aligns with Zone 2 & 3 bottoms at 91%)
+        const z1 = el("s4Zone1");
+        z1.style.width = `${zW}%`;
+        z1.style.height = `${zH}%`;
+        el("s4Coords").textContent = `x:0.03–${(0.028 + zW / 100).toFixed(2)} · y:0.24–${(0.24 + zH / 100).toFixed(2)}`;
+
+        // Cursor position in s4Frame space (zero clipping!)
+        const frameRect = el("s4Frame").getBoundingClientRect();
+        const canvasRect = el("s4Canvas").getBoundingClientRect();
+        const saveRect = el("s4SaveBtn").getBoundingClientRect();
+        const handleX = canvasRect.left - frameRect.left + canvasRect.width * ((2.8 + zW) / 100);
+        const handleY = canvasRect.top - frameRect.top + canvasRect.height * ((24 + zH) / 100);
+        const startHandleX = canvasRect.left - frameRect.left + canvasRect.width * 0.268;
+        const startHandleY = canvasRect.top - frameRect.top + canvasRect.height * 0.74;
+        const startX = canvasRect.left - frameRect.left + canvasRect.width * 0.52;
+        const startY = canvasRect.top - frameRect.top + canvasRect.height * 0.48;
+        const saveX = saveRect.left - frameRect.left + saveRect.width * 0.52;
+        const saveY = saveRect.top - frameRect.top + saveRect.height * 0.52;
+
+        const cToHandle = easeInOut(prog(t, 11.25, 11.72));
+        const cToSave = easeInOut(prog(t, 12.58, 12.96));
+        let cx = startX + (startHandleX - startX) * cToHandle;
+        let cy = startY + (startHandleY - startY) * cToHandle;
+        if (t >= 11.72 && t < 12.58) { cx = handleX; cy = handleY; }
+        else if (t >= 12.58) { cx = handleX + (saveX - handleX) * cToSave; cy = handleY + (saveY - handleY) * cToSave; }
+        el("s4Cursor").style.left = `${cx - 4}px`;
+        el("s4Cursor").style.top = `${cy - 4}px`;
+        el("s4Cursor").style.opacity = t > 11.18 && t < 13.75 ? 1 : 0;
+
+        // Click ring & REALISTIC OVERHEAD LIGHT SWITCH right on Relay 1 solenoid snap (t = 13.0s)
+        const ringP = prog(t, 12.98, 13.38);
+        el("s4Ring").style.opacity = ringP > 0 && ringP < 1 ? (1 - ringP) * 0.9 : 0;
+        el("s4Ring").style.transform = `scale(${0.6 + ringP * 1.4})`;
+
+        const lightOn = easeOut(prog(t, 13.02, 13.22));
+        el("s4DarkMask").style.opacity = 1 - lightOn;
+        el("s4LightBloom").style.opacity = lightOn;
+
+        const saved = t >= 13.0;
+        el("s4SaveBtn").textContent = saved ? "Layout saved ✓" : "Save layout";
+        el("s4SaveBtn").style.background = saved ? "var(--green)" : "var(--cyan)";
+        el("s4StatusPill").innerHTML = saved
+          ? '<span class="status-dot"></span>Zone 1 synced'
+          : '<span class="status-dot"></span>Editing Zone 1';
+        el("s4RelayState").textContent = saved ? "Occupied · Relay 1 ON" : "Pending save…";
+        el("s4RelayBadge").textContent = saved ? "Relay 1 · GPIO 4 ON" : "Relay 1 · Standby";
+        el("s4RelayBadge").className = saved ? "priority-tier-badge tone-good" : "priority-tier-badge tone-neutral";
+
+        // Toast pops cleanly after GPIO4 ACK
+        const toastP = easeOut(prog(t, 13.06, 13.32));
+        el("s4Toast").style.opacity = toastP;
+        el("s4Toast").style.transform = `translateY(${(1 - toastP) * 14}px)`;
+      }
+
+      // ---- SCENE 5: 4-TIER SAFETY ON RELAY MACRO (14.5 – 17.5s) ----
+      if (activeIdx === 4) {
+        const enter = easeOut(prog(t, 14.5, 14.78));
+        const exit = easeInOut(prog(t, 17.22, 17.48));
+        el("s5Wrap").style.opacity = enter * (1 - exit);
+        el("s5Wrap").style.transform = `translateY(${(1 - enter) * 22 - exit * 20}px)`;
+
+        const kb = prog(t, 14.5, 17.5);
+        el("s5Photo").style.transform = `scale(${1.02 + 0.08 * kb}) translateY(${-12 * kb}px)`;
+        el("s5Photo").style.opacity = enter * (1 - exit);
+
+        // Red safety LED pulse intensifies when Tier 1 Emergency Stop latches (t >= 16.75s)
+        const latchGlow = easeOut(prog(t, 16.72, 16.95));
+        el("s5Pulse").style.opacity = (0.35 + 0.65 * latchGlow) * (1 - exit);
+
+        [
+          { id: "tr4", at: 14.50 },
+          { id: "tr3", at: 15.25 },
+          { id: "tr2", at: 16.00 },
+          { id: "tr1", at: 16.75 },
+        ].forEach(({ id, at }) => {
+          const p = easeOutBack(prog(t, at, at + 0.34));
+          const node = el(id);
+          node.style.opacity = clamp(prog(t, at, at + 0.20));
+          node.style.transform = `translateX(${(1 - p) * -40}px) scale(${0.96 + 0.04 * p})`;
+        });
+      }
+
+      // ---- SCENE 6: OUTRO (17.5 – 20.0s) ----
+      if (activeIdx === 5) {
+        const mIn = easeOutBack(prog(t, 17.52, 18.02));
+        const wIn = easeOut(prog(t, 17.64, 18.08));
+        const pIn = easeOut(prog(t, 17.78, 18.20));
+        const sIn = easeOut(prog(t, 17.95, 18.40));
+        const pulse = 1 + 0.05 * Math.sin((t - 17.5) * Math.PI * 2);
+
+        el("s6Glow").style.opacity = wIn * 0.95;
+        el("s6Glow").style.transform = `translate(-50%, -50%) scale(${pulse})`;
+        el("s6Mark").style.opacity = clamp(prog(t, 17.52, 17.76));
+        el("s6Mark").style.transform = `scale(${0.72 + 0.28 * mIn})`;
+        el("s6Word").style.opacity = wIn;
+        el("s6Word").style.transform = `translateY(${(1 - wIn) * 24}px)`;
+        el("s6Sub").style.opacity = wIn;
+        el("s6Punch").style.opacity = pIn;
+        el("s6Punch").style.transform = `translateY(${(1 - pIn) * 16}px)`;
+        el("s6Stack").style.opacity = sIn;
+        el("s6Foot").style.opacity = sIn;
+      }
+    };
+
+    window.setTime(0);
+  </script>
+</body>
+</html>

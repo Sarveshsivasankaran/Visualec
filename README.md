@@ -4,6 +4,15 @@ Visualec is a physical-hardware edge-vision controller for room energy managemen
 
 There are no generated frames, simulated detections, simulated telemetry, or silent laptop-inference fallback. When the edge device is absent, inference is reported unavailable.
 
+## Demo & launch video
+
+[![Visualec edge-vision room control launch preview](brag/brag.jpg)](brag/brag.mp4)
+
+> Visualec turns a Logitech C270, an ESP32-S3 N16R8, and three relays into a real-time room energy controller — with zero fake frames and no silent laptop fallback. Hardware ROM CRC32, PSRAM ping-pong buffering, and core-pinned ESP-DL INT8 inference cut observed round-trip latency from 299 ms down to ~148 ms (126 ms on-chip, 8 FPS, 0 protocol errors), while the ESP32-S3 owns a 4-tier NVS-latched relay priority stack.
+
+- **Launch video:** [brag/brag.mp4](brag/brag.mp4) (20 s, 1920×1080; poster: [brag/brag.jpg](brag/brag.jpg), storyboard & metric provenance: [brag/brag-plan.md](brag/brag-plan.md))
+- **Animated walkthrough:** [PPT'S/Visualec_Animated_Explainer.mp4](PPT'S/Visualec_Animated_Explainer.mp4) (72 s)
+
 ## Data and authority flow
 
 ```mermaid
@@ -29,6 +38,9 @@ firmware/visualec_esp32_s3/      Arduino relay-only rollback image
 ml/                              real-C270 capture, teacher labeling, student export/package
 scripts/                         artifact verification, deployment, physical benchmark
 docs/                            architecture, API, deployment, testing, wiring
+reports/                         INT8 quantization and edge latency benchmark report
+brag/                            launch video (brag.mp4), poster, and storyboard plan
+.coderabbit/instructions/        CodeRabbit V3 stack-specific review guidance
 ```
 
 ## Run the host application
@@ -116,12 +128,31 @@ Priority is fixed on the ESP32:
 
 Activation and deactivation use monotonic device time and are applied exactly once. Manual OFF returns to automatic after the activation delay; manual ON returns after the deactivation delay. Missing occupancy freezes new ON decisions immediately and forces automatic relays OFF after the 30-second camera-loss timeout.
 
+## Measured edge performance & recent updates
+
+### Sub-200 ms ESP32-S3 pipeline
+
+Measured against physical device `visualec_esp32s3_1` (see [firmware/visualec_edge_espidf/README.md](firmware/visualec_edge_espidf/README.md) and [reports/visualec-quantization-energy/artifact.json](reports/visualec-quantization-energy/artifact.json)):
+
+- **End-to-end round-trip latency:** **299 ms → ~148 ms** (`-151 ms`, passing the `≤ 200 ms` p95 acceptance gate)
+- **ESP-DL INT8 inference:** **126 ms** (**8 FPS** compute capacity) on `288×160` RGB565 keyframes (`92,160 B`) with **0 protocol errors**
+- **Quantized artifact footprint:** **435,440 bytes** (`435 KB`, **20.76%** of the 2 MiB model partition; **25%** of FP32 scalar storage)
+- **Hardware & transport optimizations:** ESP32-S3 ROM hardware CRC32 (`~40 ms` → `~1.2 ms`), preallocated Octal PSRAM ping-pong buffers, 32 KB WebSocket buffering, dual-core pinning (Core 0 network I/O, Core 1 `edge_inference`), zero-allocation JSON serialization, OpenCV BGR565 SIMD conversion, and `TCP_NODELAY`
+
+### Recent changes
+
+- **Explicit Wi-Fi provisioning (`#6`):** Removed hardcoded default router credentials from both `firmware/visualec_edge_espidf` and `firmware/visualec_esp32_s3` and cleaned out obsolete prebuilt firmware artifacts; unprovisioned boards start in `Visualec-Setup` portal mode (`http://192.168.4.1/`).
+- **Frontend ESLint tooling (`#5`):** Added [frontend/eslint.config.js](frontend/eslint.config.js) and ESLint devDependencies so `npm run lint` validates the TypeScript + React codebase.
+- **CodeRabbit V3 review rules & license:** Added stack-specific instructions under `.coderabbit/instructions/` (`python.md`, `web-js-ts.md`, `web-html.md`, `firmware.md`) and [LICENSE.txt](LICENSE.txt).
+- **Launch & explainer media:** Added the 20 s launch video ([brag/brag.mp4](brag/brag.mp4)) with poster ([brag/brag.jpg](brag/brag.jpg)) and the 72 s animated explainer ([PPT'S/Visualec_Animated_Explainer.mp4](PPT'S/Visualec_Animated_Explainer.mp4)).
+
 ## Verification
 
 ```powershell
 cd "D:\Program files\Visualec\backend"
 pytest -q
 cd ..\frontend
+npm run lint
 npm run build
 ```
 
