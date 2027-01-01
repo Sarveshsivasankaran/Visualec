@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "anti-ui-slop": {
+      "commit": "3f25792ad5148bedb35f64a0999751eaf981ae45",
+      "computedHash": "a8c6effa5ff4c44c2f9d810da65eac2d28f155c77c4fbebc3d8191577a3290a5",
+      "skillPath": "plugins/all-skills/skills/anti-ui-slop/SKILL.md",
+      "source": "davepoon/buildwithclaude",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

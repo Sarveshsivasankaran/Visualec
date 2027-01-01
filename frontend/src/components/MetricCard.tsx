@@ -12,21 +12,22 @@ export default function MetricCard({
   value: string;
   detail: string;
   icon: ReactNode;
-  tone?: "good" | "warn" | "danger" | "neutral";
+  tone?: "good" | "info" | "warn" | "danger" | "neutral";
   badge?: ReactNode;
 }) {
   return (
     <article className={`metric-card ${tone ? `tone-${tone}` : ""}`}>
-      <div className="metric-icon">{icon}</div>
-      <div>
-        <div className="metric-header">
+      <div className="metric-card-top">
+        <div className="metric-card-label">
           <p>{label}</p>
-          {badge}
         </div>
-        <strong>{value}</strong>
-        <span>{detail}</span>
+        <div className="metric-icon" aria-hidden="true">{icon}</div>
+      </div>
+      <div className="metric-card-bottom">
+        <strong className="metric-value">{value}</strong>
+        {badge ? <div className="metric-badge">{badge}</div> : null}
+        <span className="metric-detail">{detail}</span>
       </div>
     </article>
   );
 }
-
