@@ -73,7 +73,7 @@ QueueHandle_t g_relay_event_queue = nullptr;
 SemaphoreHandle_t g_send_mutex = nullptr;
 esp_websocket_client_handle_t g_websocket = nullptr;
 std::atomic<bool> g_websocket_connected{false};
-uint32_t g_configuration_revision = 0;
+std::atomic<uint32_t> g_configuration_revision{0};
 std::atomic<float> g_confidence_threshold{0.45f};
 uint8_t *g_fragment_buffer = nullptr;
 size_t g_fragment_length = 0;
@@ -134,7 +134,7 @@ void send_ack(const char *command_id, int relay_id = 0, const char *requested_st
     cJSON_AddStringToObject(document, "type", "ack");
     cJSON_AddStringToObject(document, "command_id", command_id ? command_id : "");
     cJSON_AddBoolToObject(document, "success", success);
-    cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision);
+    cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision.load());
     if (relay_id > 0) {
         const auto output = g_relays.read_output(relay_id);
         const bool state = output.state;
@@ -171,7 +171,7 @@ void send_occupancy_state()
 {
     cJSON *document = cJSON_CreateObject();
     cJSON_AddStringToObject(document, "type", "occupancy_state");
-    cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision);
+    cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision.load());
     cJSON *zones = cJSON_AddArrayToObject(document, "zones");
     for (int zone_id = 1; zone_id <= RelayController::kMaxZones; ++zone_id) {
         cJSON *item = cJSON_CreateObject();
@@ -183,22 +183,23 @@ void send_occupancy_state()
     cJSON_Delete(document);
 }
 
-void persist_config(const char *json)
-{
-    if (!g_nvs || !json) return;
-    nvs_set_str(g_nvs, "edge_config", json);
-    nvs_set_u32(g_nvs, "config_rev", g_configuration_revision);
-    nvs_commit(g_nvs);
-}
-
-void handle_config(cJSON *message, const char *raw_json, bool persist)
+bool handle_config(cJSON *message, const char *raw_json, bool persist)
 {
     const cJSON *revision = cJSON_GetObjectItemCaseSensitive(message, "revision");
-    if (cJSON_IsNumber(revision) && revision->valuedouble < g_configuration_revision) {
-        send_error("stale_config", "configuration revision is older than the active revision");
-        return;
+    if (!cJSON_IsNumber(revision) || !(revision->valuedouble >= g_configuration_revision.load() &&
+        revision->valuedouble <= UINT32_MAX) || revision->valuedouble != static_cast<uint32_t>(revision->valuedouble) ||
+        !cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(message, "relays")) ||
+        !cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(message, "zones"))) {
+        send_error("invalid_config", "invalid configuration or stale revision");
+        return false;
     }
-    if (cJSON_IsNumber(revision)) g_configuration_revision = static_cast<uint32_t>(revision->valuedouble);
+    // The serialized configuration already includes its revision. A second NVS
+    // key could move ahead of the payload if power failed between writes.
+    if (persist && (!raw_json || nvs_set_str(g_nvs, "edge_config", raw_json) != ESP_OK ||
+                    nvs_commit(g_nvs) != ESP_OK)) {
+        send_error("config_storage", "could not save the new configuration");
+        return false;
+    }
     const cJSON *activation = cJSON_GetObjectItemCaseSensitive(message, "activation_delay_seconds");
     const cJSON *deactivation = cJSON_GetObjectItemCaseSensitive(message, "deactivation_delay_seconds");
     const cJSON *stale = cJSON_GetObjectItemCaseSensitive(message, "camera_loss_timeout_seconds");
@@ -250,29 +251,42 @@ void handle_config(cJSON *message, const char *raw_json, bool persist)
         }
         g_occupancy_dirty = true;
     }
-    if (persist && raw_json) persist_config(raw_json);
-    ESP_LOGI(kTag, "Applied configuration revision %lu", static_cast<unsigned long>(g_configuration_revision));
+    g_configuration_revision = static_cast<uint32_t>(revision->valuedouble);
+    ESP_LOGI(kTag, "Applied configuration revision %lu", static_cast<unsigned long>(g_configuration_revision.load()));
+    return true;
 }
 
 void handle_occupancy(cJSON *message)
 {
     const int64_t now = esp_timer_get_time();
     const cJSON *revision = cJSON_GetObjectItemCaseSensitive(message, "configuration_revision");
-    if (!cJSON_IsNumber(revision) || static_cast<uint32_t>(revision->valuedouble) != g_configuration_revision) {
+    if (!cJSON_IsNumber(revision) || revision->valuedouble != g_configuration_revision.load()) {
         send_error("configuration_revision_mismatch", "occupancy revision does not match active device configuration");
         return;
     }
     const cJSON *zones = cJSON_GetObjectItemCaseSensitive(message, "zones");
     if (!cJSON_IsArray(zones)) return;
+    uint32_t present = 0, occupied_mask = 0;
     const cJSON *zone = nullptr;
     cJSON_ArrayForEach(zone, zones) {
         const cJSON *id = cJSON_GetObjectItemCaseSensitive(zone, "zone_id");
         const cJSON *occupied = cJSON_GetObjectItemCaseSensitive(zone, "occupied");
-        if (cJSON_IsNumber(id) && cJSON_IsBool(occupied)) {
-            g_relays.update_zone(id->valueint, cJSON_IsTrue(occupied), now);
+        if (!cJSON_IsNumber(id) || id->valueint < 1 || id->valueint > RelayController::kMaxZones ||
+            id->valuedouble != id->valueint || !cJSON_IsBool(occupied)) {
+            send_error("invalid_occupancy", "expected a zone ID and a Boolean state");
+            return;
         }
+        const uint32_t bit = 1u << (id->valueint - 1);
+        if (present & bit) {
+            send_error("invalid_occupancy", "duplicate zone ID");
+            return;
+        }
+        present |= bit;
+        if (cJSON_IsTrue(occupied)) occupied_mask |= bit;
     }
-    g_relays.note_occupancy_heartbeat(now);
+    if (!g_relays.apply_occupancy(present, occupied_mask, now) && !g_relays.emergency()) {
+        send_error("invalid_occupancy", "incomplete or outdated zone states");
+    }
 }
 
 void handle_text_message(const char *text, size_t length)
@@ -471,7 +485,7 @@ void send_hello()
     cJSON_AddStringToObject(document, "firmware_version", CONFIG_VISUALEC_FIRMWARE_VERSION);
     cJSON_AddStringToObject(document, "model_version", CONFIG_VISUALEC_MODEL_VERSION);
     cJSON_AddStringToObject(document, "model_sha256", CONFIG_VISUALEC_MODEL_SHA256);
-    cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision);
+    cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision.load());
     cJSON_AddNumberToObject(document, "input_width", 288);
     cJSON_AddNumberToObject(document, "input_height", 160);
 #if CONFIG_VISUALEC_USE_CUSTOM_MODEL
@@ -600,7 +614,7 @@ void metrics_task(void *)
             cJSON_AddNumberToObject(document, "free_heap_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             cJSON_AddNumberToObject(document, "free_psram_bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
             cJSON_AddNumberToObject(document, "wifi_rssi", access_point.rssi);
-            cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision);
+            cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision.load());
             send_json(document);
             cJSON_Delete(document);
             next_metrics_at = now + 2'000'000;
@@ -612,7 +626,7 @@ void metrics_task(void *)
 void wifi_event_handler(void *, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        ESP_LOGI(kTag, "Wi-Fi Station started, connecting to '%s'...", g_net_config.ssid.c_str());
+        ESP_LOGI(kTag, "Wi-Fi station connecting");
         esp_wifi_connect();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         ESP_LOGW(kTag, "Wi-Fi disconnected. Reconnecting...");
@@ -685,31 +699,32 @@ void load_persisted_state()
     const esp_err_t status = nvs_get_u8(g_nvs, "emergency", &emergency);
     if (status != ESP_OK && status != ESP_ERR_NVS_NOT_FOUND) emergency = 1;
     g_relays.set_emergency(emergency != 0);
-    nvs_get_u32(g_nvs, "config_rev", &g_configuration_revision);
     size_t length = 0;
-    if (nvs_get_str(g_nvs, "edge_config", nullptr, &length) == ESP_OK && length > 1) {
-        char *json = static_cast<char *>(malloc(length));
-        if (json && nvs_get_str(g_nvs, "edge_config", json, &length) == ESP_OK) {
-            cJSON *document = cJSON_Parse(json);
-            if (document) {
-                handle_config(document, nullptr, false);
-                cJSON_Delete(document);
-            }
-        }
-        free(json);
-    } else {
+    const esp_err_t stored = nvs_get_str(g_nvs, "edge_config", nullptr, &length);
+    if (stored == ESP_ERR_NVS_NOT_FOUND) {
         g_relays.configure_relay(1, 4, true);
         g_relays.configure_relay(2, 5, true);
         g_relays.configure_relay(3, 6, true);
         g_relays.configure_zone(1, 1u << 0, true);
         g_relays.configure_zone(2, 1u << 1, true);
         g_relays.configure_zone(3, 1u << 2, true);
+        return;
     }
+    char *json = stored == ESP_OK && length > 1 ? static_cast<char *>(malloc(length)) : nullptr;
+    cJSON *document = json && nvs_get_str(g_nvs, "edge_config", json, &length) == ESP_OK
+        ? cJSON_Parse(json) : nullptr;
+    if (!document || !handle_config(document, nullptr, false)) {
+        // Do not drive default pins when we cannot determine the saved wiring.
+        g_relays.set_emergency(true);
+        ESP_LOGE(kTag, "Configuration unreadable. Control suspended until configuration and reset.");
+    }
+    cJSON_Delete(document);
+    free(json);
 }
 
 void start_websocket()
 {
-    if (g_net_config.device_token.find_first_of("\r\n") != std::string::npos) {
+    if (!valid_device_token(g_net_config.device_token)) {
         ESP_LOGE(kTag, "Invalid device token. Reconfigure through the setup portal.");
         return;
     }
@@ -734,10 +749,11 @@ void start_websocket()
 
 extern "C" void app_main(void)
 {
-    esp_err_t nvs_result = nvs_flash_init();
-    if (nvs_result == ESP_ERR_NVS_NO_FREE_PAGES || nvs_result == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ESP_ERROR_CHECK(nvs_flash_init());
+    const esp_err_t nvs_result = nvs_flash_init();
+    if (nvs_result != ESP_OK) {
+        // Erasing this namespace would also remove the latched emergency stop.
+        ESP_LOGE(kTag, "NVS unavailable (%s). Startup halted, saved state preserved.", esp_err_to_name(nvs_result));
+        return;
     }
 
     // Preallocate fragment reassembly buffer and ping-pong frame buffers in PSRAM at boot

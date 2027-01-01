@@ -14,17 +14,17 @@ extern "C" int check_controller()
     CHECK(!c.relay_state(1) && levels[4] == 1);
     c.configure_delays(1, 2, 3);
     c.set_link_connected(true, 1);
-    c.update_zone(1, true, 100);
+    c.apply_occupancy(1, 1, 100);
     c.tick(1'000'099);
     CHECK(!c.relay_state(1));
     c.tick(1'000'100);
     CHECK(c.relay_state(1) && levels[4] == 0);
 
-    c.update_zone(1, false, 1'000'150);
-    c.note_occupancy_heartbeat(2'000'150);
+    c.apply_occupancy(1, 0, 1'000'150);
+    c.apply_occupancy(1, 0, 2'000'150);
     c.tick(3'000'149);
     CHECK(c.relay_state(1));
-    c.note_occupancy_heartbeat(3'000'150);
+    c.apply_occupancy(1, 0, 3'000'150);
     c.tick(3'000'150);
     CHECK(!c.relay_state(1));
 
@@ -43,7 +43,7 @@ extern "C" int check_controller()
     CHECK(!c.relay_state(1));
 
     // Reconnect alone must not renew the watchdog or revive an expired command.
-    c.note_occupancy_heartbeat(4'000'000);
+    c.apply_occupancy(1, 0, 4'000'000);
     c.manual_override(1, true, 30, 4'000'001);
     c.set_link_connected(false, 4'000'002);
     c.set_link_connected(true, 5'000'000);
@@ -51,36 +51,48 @@ extern "C" int check_controller()
     CHECK(c.relay_state(1));
     c.tick(7'000'000);
     CHECK(!c.relay_state(1));
-    c.update_zone(1, false, 7'000'001);
+    c.apply_occupancy(1, 0, 7'000'001);
     c.tick(7'000'002);
     CHECK(!c.relay_state(1));
 
     // A command refused for missing input must never execute later.
     c.manual_override(1, true, 10, 8'500'000);
     CHECK(!c.relay_state(1));
-    c.note_occupancy_heartbeat(8'500'010);
+    c.apply_occupancy(1, 0, 8'500'010);
     c.tick(8'500'011);
     CHECK(!c.relay_state(1));
 
-    c.update_zone(1, true, 9'000'000);
+    c.apply_occupancy(1, 1, 9'000'000);
     c.tick(10'000'000);
     CHECK(c.relay_state(1));
     c.configure_zone(1, 0, false);
-    c.note_occupancy_heartbeat(10'000'010);
+    c.apply_occupancy(1, 0, 10'000'010);
     c.tick(10'000'011);
     CHECK(!c.relay_state(1) && !c.zone_state(1));
     // An in-flight occupancy update during emergency cannot re-arm the relay.
     c.configure_zone(1, 1, true);
     c.set_emergency(true);
-    c.update_zone(1, true, 11'000'000);
-    c.note_occupancy_heartbeat(11'000'000);
+    c.apply_occupancy(1, 1, 11'000'000);
+    CHECK(!c.apply_occupancy(1, 0, 11'000'000));
     c.set_emergency(false);
     CHECK(!c.manual_override(1, true, 1, 11'000'001));
     c.tick(12'000'000);
     CHECK(!c.zone_state(1) && !c.relay_state(1));
-    c.update_zone(1, true, 12'000'001);
+    c.apply_occupancy(1, 1, 12'000'001);
     c.tick(13'000'001);
     CHECK(c.zone_state(1) && c.relay_state(1));
+    // The new sample must cover every enabled zone, even if only one changed.
+    CHECK(c.configure_zone(2, 1, true));
+    CHECK(!c.apply_occupancy(2, 0, 14'000'000));
+    CHECK(!c.apply_occupancy(3, 4, 14'000'001));
+    CHECK(!c.apply_occupancy(3, 0, 11'000'000));
+    c.tick(15'000'001);
+    CHECK(!c.relay_state(1));
+    CHECK(c.apply_occupancy(3, 2, 15'000'002));
+    c.tick(16'000'002);
+    CHECK(c.zone_state(2) && c.relay_state(1));
+    c.set_link_connected(false, 16'000'003);
+    CHECK(!c.apply_occupancy(3, 2, 16'000'004));
     return 0;
 }
 

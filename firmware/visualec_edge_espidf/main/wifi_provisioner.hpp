@@ -2,6 +2,13 @@
 
 #include <string>
 
+inline bool valid_device_token(const std::string &token)
+{
+    return !token.empty() && token != "change-this-edge-token" && token != "replace-with-a-long-random-token" &&
+           token.size() <= 255 && token.find_first_of("\r\n") == std::string::npos &&
+           token.find('\0') == std::string::npos;
+}
+
 struct EdgeNetworkConfig {
     std::string ssid;
     std::string password;

@@ -18,12 +18,11 @@ public:
     void configure_delays(float activation_seconds, float deactivation_seconds, float stale_timeout_seconds);
     bool configure_relay(int relay_id, int gpio_pin, bool active_low);
     bool configure_zone(int zone_id, uint32_t relay_mask, bool enabled);
-    void update_zone(int zone_id, bool occupied, int64_t now_us);
+    bool apply_occupancy(uint32_t present, uint32_t occupied, int64_t now_us);
     bool manual_override(int relay_id, bool state, float duration_seconds, int64_t now_us);
     void cancel_override(int relay_id);
     void set_emergency(bool active);
     void set_link_connected(bool connected, int64_t now_us);
-    void note_occupancy_heartbeat(int64_t now_us);
     void tick(int64_t now_us);
 
     struct Output {

@@ -230,7 +230,7 @@ esp_err_t save_post_handler(httpd_req_t *req)
     std::string token = get_form_field(body, "token");
 
     const auto &current = s_current_config.device_token;
-    if (!s_current_config.ssid.empty() && !current.empty() && current != "change-this-edge-token" &&
+    if (!s_current_config.ssid.empty() && valid_device_token(current) &&
         get_form_field(body, "current_token") != current) {
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Current device token required");
         return ESP_OK;
@@ -247,8 +247,9 @@ esp_err_t save_post_handler(httpd_req_t *req)
     cfg.password = pass;
     cfg.ws_url = ws_url.empty() ? CONFIG_VISUALEC_BACKEND_WS_URL : ws_url;
     cfg.device_token = token.empty() ? s_current_config.device_token : token;
-    if (cfg.device_token.empty() || cfg.device_token == "change-this-edge-token" ||
-        cfg.device_token.find_first_of("\r\n") != std::string::npos || cfg.device_token.size() > 255 ||
+    if (!valid_device_token(cfg.device_token) || ssid.find('\0') != std::string::npos ||
+        pass.find('\0') != std::string::npos || cfg.ws_url.find('\0') != std::string::npos ||
+        cfg.ws_url.find_first_of("\r\n") != std::string::npos ||
         cfg.ws_url.size() > 255 || (cfg.ws_url.rfind("ws://", 0) && cfg.ws_url.rfind("wss://", 0)) ||
         ssid.size() > 32 || pass.size() > 63) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Check Wi-Fi details, WebSocket URL and device token");
@@ -260,7 +261,7 @@ esp_err_t save_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    ESP_LOGI(kTag, "Saved new Wi-Fi credentials for SSID: '%s'", cfg.ssid.c_str());
+    ESP_LOGI(kTag, "Network settings saved");
 
     httpd_resp_set_type(req, "text/html");
     httpd_resp_send(req, kSavedHtml, strlen(kSavedHtml));

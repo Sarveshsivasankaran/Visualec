@@ -66,22 +66,33 @@ bool RelayController::configure_zone(int zone_id, uint32_t relay_mask, bool enab
     return true;
 }
 
-void RelayController::update_zone(int zone_id, bool occupied, int64_t now_us)
+bool RelayController::apply_occupancy(uint32_t present, uint32_t occupied, int64_t now_us)
 {
-    if (zone_id < 1 || zone_id > kMaxZones) return;
     xSemaphoreTake(mutex_, portMAX_DELAY);
-    if (emergency_) {
+    if (emergency_ || !link_connected_ || (occupied & ~present) ||
+        (present >> kMaxZones) || now_us < last_heartbeat_us_) {
         xSemaphoreGive(mutex_);
-        return;
+        return false;
     }
-    Zone &zone = zones_[zone_id - 1];
-    if (zone.configured && zone.enabled && zone.raw != occupied) {
-        zone.raw = occupied;
-        zone.raw_changed_at_us = now_us;
+    // A partial packet must not keep a missing zone's previous ON decision alive.
+    for (int i = 0; i < kMaxZones; ++i) {
+        if (zones_[i].configured && zones_[i].enabled && !(present & (1u << i))) {
+            xSemaphoreGive(mutex_);
+            return false;
+        }
+    }
+    for (int i = 0; i < kMaxZones; ++i) {
+        Zone &zone = zones_[i];
+        const bool active = (occupied & (1u << i)) != 0;
+        if (zone.configured && zone.enabled && zone.raw != active) {
+            zone.raw = active;
+            zone.raw_changed_at_us = now_us;
+        }
     }
     last_heartbeat_us_ = now_us;
     disconnected_at_us_ = 0;
     xSemaphoreGive(mutex_);
+    return true;
 }
 
 bool RelayController::manual_override(int relay_id, bool state, float duration_seconds, int64_t now_us)
@@ -133,16 +144,6 @@ void RelayController::set_link_connected(bool connected, int64_t now_us)
     // Keep the loss deadline until a fresh occupancy packet arrives.
     if (!connected) {
         for (Zone &zone : zones_) zone.raw = zone.stable = false;
-    }
-    xSemaphoreGive(mutex_);
-}
-
-void RelayController::note_occupancy_heartbeat(int64_t now_us)
-{
-    xSemaphoreTake(mutex_, portMAX_DELAY);
-    if (!emergency_) {
-        last_heartbeat_us_ = now_us;
-        disconnected_at_us_ = 0;
     }
     xSemaphoreGive(mutex_);
 }
