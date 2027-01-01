@@ -6,6 +6,8 @@
 cd backend
 pytest -q
 cd ..\frontend
+npm test
+npm run lint
 npm run build
 ```
 

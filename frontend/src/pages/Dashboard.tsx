@@ -3,20 +3,20 @@ import { Activity, Camera, CameraOff, Clock3, Cpu, Gauge, Leaf, Power, Radio, Sh
 import { apiBase, request } from "../api";
 import MetricCard from "../components/MetricCard";
 import StatusPill from "../components/StatusPill";
-import { SystemState, ZoneState } from "../types";
+import { Relay, SystemState, ZoneState } from "../types";
 
 function formatDuration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
   return minutes ? `${minutes}m ${Math.floor(seconds % 60)}s` : `${Math.floor(seconds)}s`;
 }
 
-function ZoneCard({ zone, state }: { zone: ZoneState; state: SystemState }) {
+type ZoneProps = { zone: ZoneState; state: SystemState };
+
+function RelayControl({ zone, state, relay }: ZoneProps & { relay: Relay }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const relay = state.relays.find(item => zone.relay_ids.includes(item.id));
 
   async function setRelay(on: boolean) {
-    if (!relay) return;
     setError("");
     setBusy(true);
     try {
@@ -48,14 +48,14 @@ function ZoneCard({ zone, state }: { zone: ZoneState; state: SystemState }) {
     tierLabel = "Tier 2: Offline";
     tierTone = "danger";
     stateDescription = "Controller offline · Last known state";
-  } else if (relay?.manual_override) {
+  } else if (relay.manual_override) {
     tierLabel = `Tier 3: Override (${Math.ceil(relay.manual_override_remaining_seconds ?? 0)}s)`;
     tierTone = "warn";
     stateDescription = `Manual override · Auto-revert in ${Math.ceil(relay.manual_override_remaining_seconds ?? 0)}s`;
   } else if (state.mode === "manual" || !zone.auto_control_enabled) {
     tierLabel = "Manual control";
     stateDescription = "Automatic switching disabled";
-  } else if (relay?.state === "on") {
+  } else if (relay.state === "on") {
     tierLabel = "Tier 4: Auto Active";
     tierTone = "good";
     stateDescription = "Relay on";
@@ -65,9 +65,55 @@ function ZoneCard({ zone, state }: { zone: ZoneState; state: SystemState }) {
     stateDescription = "Temporal tracking · Awaiting activation debounce";
   }
 
-  const isRelayOn = relay?.state === "on";
-  const controlsDisabled = busy || !relay || !state.esp32.connected || state.emergency;
+  const isRelayOn = relay.state === "on";
+  const controlsDisabled = busy || !state.esp32.connected || state.emergency;
 
+  return (
+    <>
+      {error && <p role="alert">{error}</p>}
+      <div className="appliance-row">
+        <div className="appliance-meta">
+          <span className={`power-icon ${isRelayOn ? "on" : ""} ${state.emergency ? "danger" : ""}`}>
+            <Power size={17} />
+          </span>
+          <div className="appliance-info">
+            <div className="appliance-title">
+              <strong>{relay.name}</strong>
+              {relay.rated_wattage ? <span className="wattage-tag">{relay.rated_wattage}W</span> : null}
+            </div>
+            <span className={`priority-tier-badge tone-${tierTone}`}>{tierLabel}</span>
+            <small>{stateDescription}</small>
+          </div>
+        </div>
+
+        <div className="segmented">
+          <button
+            disabled={controlsDisabled}
+            className={isRelayOn ? "selected" : ""}
+            aria-label={`Turn ${relay.name} on`}
+            onClick={() => setRelay(true)}
+            title={state.emergency ? "Locked by Emergency Stop" : !state.esp32.connected ? "Locked: Controller offline" : "Force Relay ON"}
+          >
+            On
+          </button>
+          <button
+            disabled={controlsDisabled}
+            className={relay.state === "off" ? "selected" : ""}
+            aria-label={`Turn ${relay.name} off`}
+            onClick={() => setRelay(false)}
+            title={state.emergency ? "Locked by Emergency Stop" : !state.esp32.connected ? "Locked: Controller offline" : "Force Relay OFF"}
+          >
+            Off
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ZoneCard({ zone, state }: ZoneProps) {
+  const relays = state.relays.filter(item => zone.relay_ids.includes(item.id));
+  const watts = relays.reduce((sum, item) => sum + item.rated_wattage, 0);
   return (
     <article className={`zone-card ${zone.occupied ? "occupied" : ""} ${state.emergency ? "emergency-locked" : ""}`}>
       <div className="zone-head">
@@ -77,66 +123,35 @@ function ZoneCard({ zone, state }: { zone: ZoneState; state: SystemState }) {
           <strong>{zone.occupied ? "Occupied" : zone.raw_occupied ? "Confirming…" : "Vacant"}</strong>
         </div>
         <div className="zone-head-badges">
-          <span className={`priority-tier-badge tone-${tierTone}`}>{tierLabel}</span>
           <span className="people-count" title={`${zone.people_count} person(s) detected`}>
             <Users size={14} />{zone.people_count}
           </span>
         </div>
       </div>
 
-      {error && <p role="alert">{error}</p>}
       <div className="zone-stats">
         <span><Clock3 size={14} /> {formatDuration(zone.occupancy_duration_seconds)}</span>
-        <span><Radio size={14} /> {relay ? `Relay ${relay.id}` : "Unmapped"}</span>
-        {relay?.rated_wattage ? <span><Zap size={14} /> {relay.rated_wattage}W rated</span> : null}
+        <span><Radio size={14} /> {relays.length === 1 ? "1 relay" : relays.length + " relays"}</span>
+        {watts > 0 && <span><Zap size={14} /> {watts}W rated</span>}
       </div>
-
-      <div className="appliance-row">
-        <div className="appliance-meta">
-          <span className={`power-icon ${isRelayOn ? "on" : ""} ${state.emergency ? "danger" : ""}`}>
-            <Power size={17} />
-          </span>
-          <div className="appliance-info">
-            <div className="appliance-title">
-              <strong>{relay ? relay.name : `${zone.name} Circuit`}</strong>
-              {relay?.rated_wattage ? <span className="wattage-tag">{relay.rated_wattage}W</span> : null}
-            </div>
-            <small>{stateDescription}</small>
-          </div>
-        </div>
-
-        <div className="segmented">
-          <button
-            disabled={controlsDisabled}
-            className={isRelayOn ? "selected" : ""}
-            onClick={() => setRelay(true)}
-            title={state.emergency ? "Locked by Emergency Stop" : !state.esp32.connected ? "Locked: Controller offline" : "Force Relay ON"}
-          >
-            On
-          </button>
-          <button
-            disabled={controlsDisabled}
-            className={relay?.state === "off" ? "selected" : ""}
-            onClick={() => setRelay(false)}
-            title={state.emergency ? "Locked by Emergency Stop" : !state.esp32.connected ? "Locked: Controller offline" : "Force Relay OFF"}
-          >
-            Off
-          </button>
-        </div>
-      </div>
+      {relays.length ? relays.map(relay => (
+        <RelayControl key={relay.id} relay={relay} zone={zone} state={state} />
+      )) : <p>No relay assigned. Choose one in Zone Studio.</p>}
     </article>
   );
 }
 
-export default function Dashboard({ state, connected }: { state: SystemState; connected: boolean }) {
+export default function Dashboard({ state: telemetry, connected }: { state: SystemState; connected: boolean }) {
   const [emergencyBusy, setEmergencyBusy] = useState(false);
   const [error, setError] = useState("");
+  const state: SystemState = connected ? telemetry : {
+    ...telemetry,
+    esp32: { connected: false },
+    edge: { ...telemetry.edge, connected: false },
+    camera: { ...telemetry.camera, connected: false, error: "Waiting for live telemetry" },
+  };
   const energy = state.energy;
   const capacity = state.relays.reduce((sum, relay) => sum + relay.rated_wattage, 0);
-  if (!connected) {
-    state = { ...state, esp32: { connected: false }, edge: { ...state.edge, connected: false },
-      camera: { ...state.camera, connected: false, error: "Waiting for live telemetry" } };
-  }
 
   async function emergency() {
     const message = state.emergency
@@ -221,7 +236,7 @@ export default function Dashboard({ state, connected }: { state: SystemState; co
               <span className={`live-dot ${state.camera.connected ? "" : "offline"}`} />
               <div>
                 <strong>Camera · Main room</strong>
-                <small>{state.camera.connected ? "24 FPS temporal tracking · sparse ESP-DL correction" : "Waiting for physical camera"}</small>
+                <small>{state.camera.connected ? "Temporal tracking · sparse ESP-DL correction" : "Waiting for physical camera"}</small>
               </div>
             </div>
             <div className="camera-badges">
@@ -247,7 +262,7 @@ export default function Dashboard({ state, connected }: { state: SystemState; co
           <div className="pulse-orb"><Zap size={28} /><span /></div>
           <p>Adaptive grid load</p>
           <strong>{energy?.current_power_watts.toFixed(0) ?? "0"}<small> W</small></strong>
-          <span>Current draw</span>
+          <span>{state.esp32.connected ? "Estimated draw" : "Last reported draw"}</span>
           <div className="load-meter"><i style={{ width: `${capacity ? Math.min(100, (energy?.current_power_watts || 0) * 100 / capacity) : 0}%` }} /></div>
           <dl>
             <div><dt>Occupied zones</dt><dd>{state.zones.filter(zone => zone.occupied).length} / {state.zones.length}</dd></div>
@@ -274,21 +289,21 @@ export default function Dashboard({ state, connected }: { state: SystemState; co
       <section className="zone-grid">
         {state.zones.length
           ? state.zones.map(zone => <ZoneCard key={zone.id} zone={zone} state={state} />)
-          : [1, 2, 3].map(id => <div className="zone-card skeleton" key={id} />)}
+          : connected ? <p>No zones configured. Add one in Zone Studio.</p> : [1, 2, 3].map(id => <div className="zone-card skeleton" key={id} />)}
       </section>
 
       <section className="metrics-grid">
         <MetricCard
           label="Round trip latency"
-          value={`${state.edge.round_trip_ms.toFixed(0)} ms`}
-          detail={state.edge.connected ? (roundTripSlaMet ? "Passes ≤ 200 ms physical SLA gate" : "SLA gate breached (> 200 ms)") : "Awaiting edge frame"}
+          value={hasTiming ? state.edge.round_trip_ms.toFixed(0) + " ms" : "Unavailable"}
+          detail={hasTiming ? "Latest frame against a 200 ms target" : "Awaiting edge frame"}
           icon={<Timer />}
-          tone={state.edge.connected ? (roundTripSlaMet ? "good" : "warn") : "neutral"}
-          badge={
-            <StatusPill tone={state.edge.connected ? (roundTripSlaMet ? "good" : "danger") : "neutral"}>
-              {roundTripSlaMet ? "≤200ms SLA" : "High latency"}
+          tone={!hasTiming ? "neutral" : roundTripSlaMet ? "good" : "warn"}
+          badge={hasTiming && (
+            <StatusPill tone={roundTripSlaMet ? "good" : "danger"}>
+              {roundTripSlaMet ? "Within target" : "High latency"}
             </StatusPill>
-          }
+          )}
         />
         <MetricCard
           label="Edge detector"
@@ -299,25 +314,23 @@ export default function Dashboard({ state, connected }: { state: SystemState; co
           badge={<StatusPill tone={state.edge.connected ? "good" : "danger"}>{state.edge.connected ? "ESP-DL" : "Offline"}</StatusPill>}
         />
         <MetricCard
-          label="Hardware pipeline"
-          value="ROM CRC32"
-          detail="~1.2 ms CRC + PSRAM ping-pong (0 malloc spinlock)"
+          label="Edge frames"
+          value={state.edge.connected ? String(state.edge.completed_frames) : "Offline"}
+          detail={state.edge.timed_out_frames + " timed out"}
           icon={<Gauge />}
-          tone="good"
-          badge={<StatusPill tone="good">Accelerated</StatusPill>}
         />
         <MetricCard
           label="Wi-Fi link & health"
-          value={`${state.edge.wifi_rssi || 0} dBm`}
+          value={state.edge.connected && state.edge.wifi_rssi ? state.edge.wifi_rssi + " dBm" : "Unavailable"}
           detail={`${state.edge.dropped_keyframes} drops · ${state.edge.late_results} late · ${state.edge.protocol_errors} err`}
           icon={<Wifi />}
-          tone={(state.edge.wifi_rssi || -100) > -75 ? "good" : "warn"}
+          tone={!state.edge.connected ? "neutral" : (state.edge.wifi_rssi || -100) > -75 ? "good" : "warn"}
         />
       </section>
 
       <section className="metrics-grid">
         <MetricCard
-          label="Current draw"
+          label={state.esp32.connected ? "Estimated draw" : "Last reported draw"}
           value={`${energy?.current_power_watts.toFixed(0) ?? 0} W`}
           detail="Across active relay loads"
           icon={<Activity />}
