@@ -1,4 +1,8 @@
-export type Relay = { id: number; name: string; state: "on" | "off"; rated_wattage: number; manual_override?: boolean; manual_override_remaining_seconds?: number };
+export type Relay = {
+  id: number; name: string; state: "on" | "off"; rated_wattage: number;
+  gpio_pin?: number; active_low?: boolean; appliance_type?: string;
+  manual_override?: boolean; manual_override_remaining_seconds?: number;
+};
 export type ZoneState = { id: number; name: string; colour: string; occupied: boolean; raw_occupied: boolean; people_count: number; occupancy_duration_seconds: number; relay_ids: number[]; auto_control_enabled: boolean };
 export type ZoneConfig = { id: number; name: string; colour: string; enabled: boolean; zone_type: "rectangle" | "polygon"; coordinates: {x:number;y:number}[]; relay_ids: number[]; auto_control_enabled: boolean };
 export type Energy = {

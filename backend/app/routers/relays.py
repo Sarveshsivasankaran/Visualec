@@ -1,19 +1,86 @@
 import asyncio
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..schemas import ManualOverride, RelayTest
+from ..models import Relay, ZoneRelayMapping
+from ..schemas import ManualOverride, RelayCreate, RelayTest, RelayUpdate
 from ..services.relay_service import RelayCommandError
 
 router = APIRouter(prefix="/api/relays", tags=["relays"])
 
 
+def _snapshot_relay(request: Request, relay_id: int) -> dict:
+    for item in request.app.state.runtime_state.snapshot()["relays"]:
+        if item["id"] == relay_id:
+            return item
+    raise HTTPException(404, "Relay not found")
+
+
+async def _publish_relays(request: Request, db: Session) -> None:
+    request.app.state.zone_service.reload(db)
+    edge = request.app.state.edge_service
+    edge.bump_configuration_revision()
+    await edge.sync_current_config()
+
+
 @router.get("")
 def list_relays(request: Request) -> list[dict]:
     return request.app.state.runtime_state.snapshot()["relays"]
+
+
+@router.post("", status_code=201)
+async def create_relay(payload: RelayCreate, request: Request, db: Session = Depends(get_db)) -> dict:
+    existing = list(db.scalars(select(Relay).order_by(Relay.id)).all())
+    used_ids = {item.id for item in existing}
+    slot = next((i for i in range(1, 5) if i not in used_ids), None)
+    if slot is None:
+        raise HTTPException(409, "The ESP32 supports at most four relay loads")
+    if any(item.gpio_pin == payload.gpio_pin for item in existing):
+        raise HTTPException(422, f"GPIO {payload.gpio_pin} is already assigned to another load")
+    relay = Relay(id=slot, **payload.model_dump())
+    db.add(relay)
+    db.commit()
+    await _publish_relays(request, db)
+    return _snapshot_relay(request, slot)
+
+
+@router.put("/{relay_id}")
+async def update_relay(relay_id: int, payload: RelayUpdate, request: Request, db: Session = Depends(get_db)) -> dict:
+    relay = db.get(Relay, relay_id)
+    if relay is None:
+        raise HTTPException(404, "Relay not found")
+    collision = db.scalar(select(Relay.id).where(Relay.gpio_pin == payload.gpio_pin, Relay.id != relay_id))
+    if collision is not None:
+        raise HTTPException(422, f"GPIO {payload.gpio_pin} is already assigned to another load")
+    for key, value in payload.model_dump().items():
+        setattr(relay, key, value)
+    db.commit()
+    await _publish_relays(request, db)
+    return _snapshot_relay(request, relay_id)
+
+
+@router.delete("/{relay_id}", status_code=204)
+async def delete_relay(relay_id: int, request: Request, db: Session = Depends(get_db)) -> Response:
+    relay = db.get(Relay, relay_id)
+    if relay is None:
+        raise HTTPException(404, "Relay not found")
+    total = len(db.scalars(select(Relay.id)).all())
+    if total <= 1:
+        raise HTTPException(409, "At least one relay load must remain configured")
+    runtime_state = request.app.state.runtime_state
+    is_on = runtime_state.relays.get(relay_id, relay.state)
+    if is_on and request.app.state.edge_service.connected:
+        await command(relay_id, False, request, db)
+    runtime_state.manual_overrides.pop(relay_id, None)
+    db.execute(delete(ZoneRelayMapping).where(ZoneRelayMapping.relay_id == relay_id))
+    db.delete(relay)
+    db.commit()
+    await _publish_relays(request, db)
+    return Response(status_code=204)
 
 
 async def command(relay_id: int, desired: bool, request: Request, db: Session) -> dict:

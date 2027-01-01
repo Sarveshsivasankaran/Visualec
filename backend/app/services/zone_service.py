@@ -82,6 +82,9 @@ class ZoneService:
             self.state.relays = {relay.id: self.state.relays.get(relay.id, relay.state) for relay in relays}
             self.state.relay_names = {relay.id: relay.name for relay in relays}
             self.state.relay_wattages = {relay.id: relay.rated_wattage for relay in relays}
+            self.state.relay_gpio_pins = {relay.id: relay.gpio_pin for relay in relays}
+            self.state.relay_active_low = {relay.id: relay.active_low for relay in relays}
+            self.state.relay_appliance_types = {relay.id: relay.appliance_type for relay in relays}
 
     @staticmethod
     def serialize(zone: Zone) -> dict[str, Any]:

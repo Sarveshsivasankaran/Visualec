@@ -88,6 +88,9 @@ class RuntimeState:
         self.relays: dict[int, bool] = {}
         self.relay_names: dict[int, str] = {}
         self.relay_wattages: dict[int, float] = {}
+        self.relay_gpio_pins: dict[int, int] = {}
+        self.relay_active_low: dict[int, bool] = {}
+        self.relay_appliance_types: dict[int, str] = {}
         self.manual_overrides: dict[int, tuple[bool, float]] = {}
         self.mode = "automatic"
         self.emergency = False
@@ -146,6 +149,9 @@ class RuntimeState:
                         "name": self.relay_names.get(relay_id, f"Relay {relay_id}"),
                         "state": "on" if state else "off",
                         "rated_wattage": self.relay_wattages.get(relay_id, 0),
+                        "gpio_pin": self.relay_gpio_pins.get(relay_id),
+                        "active_low": self.relay_active_low.get(relay_id, True),
+                        "appliance_type": self.relay_appliance_types.get(relay_id, "prototype"),
                         "manual_override": relay_id in self.manual_overrides and self.manual_overrides[relay_id][1] > now_monotonic,
                         "manual_override_remaining_seconds": max(
                             0.0,

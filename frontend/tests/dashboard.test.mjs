@@ -86,3 +86,18 @@ test("secondary pages render before any hardware data arrives", async () => {
     assert.match(renderToStaticMarkup(createElement(Page, props)), expected);
   }
 });
+
+test("zone studio distributes loads evenly and supports multi-load assignment", async () => {
+  const { distributeLoadsEvenly } = await vite.ssrLoadModule("/src/zoneLoads.ts");
+  const baseZones = [
+    { id: 1, name: "Zone 1", colour: "#22d3ee", enabled: true, zone_type: "rectangle", coordinates: [], relay_ids: [1, 2, 3], auto_control_enabled: true },
+    { id: 2, name: "Zone 2", colour: "#34d399", enabled: true, zone_type: "rectangle", coordinates: [], relay_ids: [2], auto_control_enabled: true },
+    { id: 3, name: "Zone 3", colour: "#f59e0b", enabled: true, zone_type: "rectangle", coordinates: [], relay_ids: [], auto_control_enabled: true },
+  ];
+  const threeEqual = distributeLoadsEvenly(baseZones, state.relays);
+  assert.deepEqual(threeEqual.map(z => z.relay_ids), [[1], [2], [3]]);
+
+  const fourRelays = [...state.relays, { id: 4, name: "Aux", rated_wattage: 15, state: "off" }];
+  const fourSpread = distributeLoadsEvenly(baseZones, fourRelays);
+  assert.deepEqual(fourSpread.map(z => z.relay_ids), [[1, 4], [2], [3]]);
+});

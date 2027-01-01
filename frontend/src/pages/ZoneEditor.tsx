@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Check, MousePointer2, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
+import { Check, LayoutGrid, MousePointer2, Pencil, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { apiBase, request } from "../api";
 import { Relay, ZoneConfig } from "../types";
+import { distributeLoadsEvenly, normalizeRelayIds } from "../zoneLoads";
 
 const palette = ["#22d3ee", "#34d399", "#f59e0b", "#a78bfa", "#fb7185"];
 const handles = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+const candidatePins = [4, 5, 6, 7, 15, 16, 17, 18, 21, 8, 9, 10, 11, 12, 13, 14];
+const applianceTypes = ["prototype", "lighting", "fan", "hvac", "plug"] as const;
 const minimumZoneSize = 0.04;
+const maxEspRelays = 4;
 
 type ResizeHandle = (typeof handles)[number];
 type Interaction = ResizeHandle | "move";
@@ -19,6 +23,14 @@ type DragState = {
   startY: number;
   coordinates: Point[];
   bounds: Bounds;
+};
+type LoadForm = {
+  name: string;
+  gpio_pin: number;
+  rated_wattage: number;
+  appliance_type: string;
+  active_low: boolean;
+  assignToSelected: boolean;
 };
 
 function clamp(value: number, minimum: number, maximum: number) {
@@ -63,24 +75,74 @@ function resizeCoordinates(coordinates: Point[], bounds: Bounds, handle: ResizeH
   }));
 }
 
+function nextFreePin(existing: Relay[]): number {
+  const used = new Set(existing.map(item => item.gpio_pin).filter((pin): pin is number => typeof pin === "number"));
+  return candidatePins.find(pin => !used.has(pin)) ?? 7;
+}
+
 export default function ZoneEditor({ cameraConnected, relays }: { cameraConnected: boolean; relays: Relay[] }) {
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [zones, setZones] = useState<ZoneConfig[]>([]);
+  const [savedSnapshot, setSavedSnapshot] = useState("[]");
+  const [mountedRelays, setMountedRelays] = useState<Relay[] | null>(null);
+  const [relayOverride, setRelayOverride] = useState<{ items: Relay[]; key: string } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [editingLoadId, setEditingLoadId] = useState<number | null>(null);
+  const [creatingLoad, setCreatingLoad] = useState(false);
+  const [loadForm, setLoadForm] = useState<LoadForm>({
+    name: "",
+    gpio_pin: 7,
+    rated_wattage: 9,
+    appliance_type: "prototype",
+    active_low: true,
+    assignToSelected: true,
+  });
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef<DragState | null>(null);
 
+  const relaysKey = useMemo(
+    () => relays.map(r => `${r.id}:${r.name}:${r.rated_wattage}:${r.gpio_pin ?? ""}:${r.appliance_type ?? ""}:${r.active_low ?? ""}`).join("|"),
+    [relays],
+  );
+
+  const localRelays = useMemo(
+    () => (relayOverride && relayOverride.key === relaysKey
+      ? relayOverride.items
+      : (relays.length ? relays : (mountedRelays ?? []))),
+    [relayOverride, relaysKey, relays, mountedRelays],
+  );
+
   useEffect(() => {
+    let cancelled = false;
     request<ZoneConfig[]>("/api/zones")
       .then(value => {
+        if (cancelled) return;
         setZones(value);
+        setSavedSnapshot(JSON.stringify(value));
         setSelected(value[0]?.id ?? null);
       })
-      .catch(err => setError(String(err)));
+      .catch(err => {
+        if (!cancelled) setError(String(err));
+      });
+    request<Relay[]>("/api/relays")
+      .then(value => {
+        if (!cancelled && value.length) setMountedRelays(value);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const active = useMemo(() => zones.find(zone => zone.id === selected), [zones, selected]);
+  const active = useMemo(() => zones.find(zone => zone.id === selected) ?? null, [zones, selected]);
+  const relayMap = useMemo(() => new Map(localRelays.map(item => [item.id, item])), [localRelays]);
+  const dirty = useMemo(() => JSON.stringify(zones) !== savedSnapshot, [zones, savedSnapshot]);
+
+  function zoneWatts(zone: ZoneConfig): number {
+    return zone.relay_ids.reduce((sum, id) => sum + (relayMap.get(id)?.rated_wattage ?? 0), 0);
+  }
 
   function startInteraction(event: PointerEvent<HTMLElement>, id: number, interaction: Interaction) {
     const zone = zones.find(item => item.id === id);
@@ -141,6 +203,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
   async function run(action: () => Promise<void>) {
     if (saving) return;
     setError("");
+    setNotice("");
     setSaving(true);
     try {
       await action();
@@ -152,14 +215,27 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
   }
 
   async function save() {
-    await request("/api/zones", { method: "PUT", body: JSON.stringify(zones) });
+    const saved = await request<ZoneConfig[]>("/api/zones", { method: "PUT", body: JSON.stringify(zones) });
+    setZones(saved);
+    setSavedSnapshot(JSON.stringify(saved));
+    setNotice("Layout and load assignments saved.");
+  }
+
+  async function distribute() {
+    const next = distributeLoadsEvenly(zones, localRelays);
+    const saved = await request<ZoneConfig[]>("/api/zones", { method: "PUT", body: JSON.stringify(next) });
+    setZones(saved);
+    setSavedSnapshot(JSON.stringify(saved));
+    setNotice("Distributed loads evenly across enabled zones.");
   }
 
   async function reset() {
     if (!confirm("Restore the three default zones? Custom zones will be removed.")) return;
     const defaults = await request<ZoneConfig[]>("/api/zones/reset-default", { method: "POST" });
     setZones(defaults);
+    setSavedSnapshot(JSON.stringify(defaults));
     setSelected(defaults[0]?.id ?? null);
+    setNotice("Restored default zone layout.");
   }
 
   async function add() {
@@ -174,34 +250,117 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
       relay_ids: [],
       auto_control_enabled: true,
     };
-    await request<{ id: number }>("/api/zones", { method: "POST", body: JSON.stringify({ ...zone, id: undefined }) })
-      .then(saved => {
-        zone.id = saved.id;
-        setZones(value => [...value, zone]);
-        setSelected(zone.id);
-      });
+    const saved = await request<{ id: number }>("/api/zones", { method: "POST", body: JSON.stringify({ ...zone, id: undefined }) });
+    const refreshed = await request<ZoneConfig[]>("/api/zones");
+    setZones(refreshed);
+    setSavedSnapshot(JSON.stringify(refreshed));
+    setSelected(saved.id);
+    setNotice(`Created ${zone.name}. Assign one or more loads below.`);
   }
 
   async function remove() {
     if (!active || !confirm(`Delete ${active.name}?`)) return;
     await request(`/api/zones/${active.id}`, { method: "DELETE" });
-    setZones(value => value.filter(zone => zone.id !== active.id));
-    setSelected(null);
+    const refreshed = await request<ZoneConfig[]>("/api/zones");
+    setZones(refreshed);
+    setSavedSnapshot(JSON.stringify(refreshed));
+    setSelected(refreshed[0]?.id ?? null);
+    setNotice(`Deleted ${active.name}.`);
   }
 
   function patch(values: Partial<ZoneConfig>) {
+    setNotice("");
     setZones(value => value.map(zone => zone.id === selected ? { ...zone, ...values } : zone));
+  }
+
+  function openNewLoadForm() {
+    const nextSlot = [1, 2, 3, 4].find(slot => !localRelays.some(item => item.id === slot)) ?? (localRelays.length + 1);
+    setEditingLoadId(null);
+    setCreatingLoad(true);
+    setLoadForm({
+      name: active ? `${active.name} load ${nextSlot}` : `Load ${nextSlot}`,
+      gpio_pin: nextFreePin(localRelays),
+      rated_wattage: 9,
+      appliance_type: "prototype",
+      active_low: true,
+      assignToSelected: Boolean(active),
+    });
+  }
+
+  function openEditLoadForm(relay: Relay) {
+    setCreatingLoad(false);
+    setEditingLoadId(relay.id);
+    setLoadForm({
+      name: relay.name,
+      gpio_pin: relay.gpio_pin ?? nextFreePin(localRelays.filter(item => item.id !== relay.id)),
+      rated_wattage: relay.rated_wattage,
+      appliance_type: relay.appliance_type ?? "prototype",
+      active_low: relay.active_low ?? true,
+      assignToSelected: false,
+    });
+  }
+
+  function closeLoadForm() {
+    setCreatingLoad(false);
+    setEditingLoadId(null);
+  }
+
+  async function submitLoadForm() {
+    const payload = {
+      name: loadForm.name.trim(),
+      gpio_pin: Number(loadForm.gpio_pin),
+      rated_wattage: Number(loadForm.rated_wattage),
+      appliance_type: loadForm.appliance_type,
+      active_low: loadForm.active_low,
+    };
+    if (creatingLoad) {
+      const created = await request<Relay>("/api/relays", { method: "POST", body: JSON.stringify(payload) });
+      const refreshedRelays = await request<Relay[]>("/api/relays");
+      setRelayOverride({ items: refreshedRelays, key: relaysKey });
+      if (loadForm.assignToSelected && active) {
+        const nextIds = normalizeRelayIds([...active.relay_ids, created.id]);
+        const nextZones = zones.map(zone => zone.id === active.id ? { ...zone, relay_ids: nextIds } : zone);
+        const savedZones = await request<ZoneConfig[]>("/api/zones", { method: "PUT", body: JSON.stringify(nextZones) });
+        setZones(savedZones);
+        setSavedSnapshot(JSON.stringify(savedZones));
+        setNotice(`Created "${created.name}" and assigned it to ${active.name}.`);
+      } else {
+        setNotice(`Created load "${created.name}".`);
+      }
+    } else if (editingLoadId !== null) {
+      const updated = await request<Relay>(`/api/relays/${editingLoadId}`, { method: "PUT", body: JSON.stringify(payload) });
+      const refreshedRelays = await request<Relay[]>("/api/relays");
+      setRelayOverride({ items: refreshedRelays, key: relaysKey });
+      setNotice(`Updated load "${updated.name}".`);
+    }
+    closeLoadForm();
+  }
+
+  async function removeLoad(relay: Relay) {
+    if (!confirm(`Delete load "${relay.name}"? It will be turned off and unassigned from all zones.`)) return;
+    await request(`/api/relays/${relay.id}`, { method: "DELETE" });
+    const [refreshedRelays, refreshedZones] = await Promise.all([
+      request<Relay[]>("/api/relays"),
+      request<ZoneConfig[]>("/api/zones"),
+    ]);
+    setRelayOverride({ items: refreshedRelays, key: relaysKey });
+    setZones(refreshedZones);
+    setSavedSnapshot(JSON.stringify(refreshedZones));
+    if (editingLoadId === relay.id) closeLoadForm();
+    setNotice(`Removed load "${relay.name}".`);
   }
 
   return <div className="page">
     <header className="topbar">
       <div><p className="eyebrow">SPATIAL INTELLIGENCE</p><h1>Zone studio</h1></div>
       <div className="top-actions">
+        <button className="button ghost" disabled={saving || !zones.length || !localRelays.length} onClick={() => run(distribute)}><LayoutGrid size={17} />Distribute evenly</button>
         <button className="button ghost" disabled={saving} onClick={() => run(reset)}><RotateCcw size={17} />Reset</button>
-        <button className="button primary" disabled={saving || !zones.length} onClick={() => run(save)}><Save size={17} />{saving ? "Saving…" : "Save layout"}</button>
+        <button className="button primary" disabled={saving || !zones.length} onClick={() => run(save)}><Save size={17} />{saving ? "Saving…" : dirty ? "Save layout *" : "Save layout"}</button>
       </div>
     </header>
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="status-banner danger" role="alert">{error}</p>}
+    {notice && <p className="status-banner good" role="status">{notice}</p>}
     <div className="editor-layout">
       <section className="editor-canvas panel">
         <div className="panel-heading">
@@ -211,10 +370,11 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
         <div className="canvas-feed" ref={canvasRef}>
           {cameraConnected
             ? <img src={`${apiBase}/api/camera/stream`} alt="Camera preview for zone editing" draggable={false} />
-            : <div className="hardware-offline"><strong>Physical camera required</strong><span>Zone editing resumes when the live camera reconnects.</span></div>}
+            : <div className="hardware-offline"><strong>Physical camera required</strong><span>Zone shapes resume when the live camera reconnects. You can still assign loads in the inspector.</span></div>}
           {cameraConnected ? zones.map(zone => {
             const bounds = getBounds(zone.coordinates);
             const isSelected = selected === zone.id;
+            const loadCount = zone.relay_ids.length;
             return <div
               key={zone.id}
               role="button"
@@ -237,6 +397,9 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
               }}
             >
               <span className="zone-shape-label" style={{ background: zone.colour }}>{zone.name}</span>
+              <small className="zone-shape-loads">
+                {loadCount ? `${loadCount} ${loadCount === 1 ? "load" : "loads"} · ${zoneWatts(zone)}W` : "No loads"}
+              </small>
               {handles.map(handle => <button
                 key={handle}
                 type="button"
@@ -254,23 +417,116 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
         </div>
       </section>
       <aside className="inspector panel">
-        <div className="panel-heading"><div><strong>Zone inspector</strong><small>{active ? `Editing zone ${active.id}` : "Select a zone"}</small></div></div>
+        <div className="panel-heading"><div><strong>Zone inspector</strong><small>{active ? `Editing ${active.name}${dirty ? " · Unsaved changes" : ""}` : "Select a zone"}</small></div></div>
+        {zones.length ? <div className="zone-tabs" role="tablist" aria-label="Select zone">
+          {zones.map(zone => <button
+            key={zone.id}
+            type="button"
+            role="tab"
+            aria-selected={selected === zone.id}
+            className={`zone-tab ${selected === zone.id ? "active" : ""}`}
+            onClick={() => setSelected(zone.id)}
+          >
+            <i className="circuit-dot" style={{ background: zone.colour }} />
+            <span>{zone.name}</span>
+            <small>{zone.relay_ids.length}</small>
+          </button>)}
+        </div> : null}
         {active ? <div className="form-stack">
           <label>Name<input value={active.name} onChange={event => patch({ name: event.target.value })} /></label>
           <label>Geometry<select value={active.zone_type} onChange={event => patch({ zone_type: event.target.value as ZoneConfig["zone_type"] })}><option value="rectangle">Rectangle</option><option value="polygon">Polygon</option></select></label>
-          <fieldset><legend>Accent colour</legend><div className="palette">{palette.map(colour => <button key={colour} aria-label={`Use ${colour}`} onClick={() => patch({ colour })} style={{ background: colour }}>{active.colour === colour && <Check />}</button>)}</div></fieldset>
-          <fieldset><legend>Mapped relays</legend>
-            {relays.map(relay => <label className="toggle-row" key={relay.id}>
-              {relay.name}
-              <input type="checkbox" checked={active.relay_ids.includes(relay.id)}
-                onChange={event => patch({ relay_ids: event.target.checked
-                  ? [...active.relay_ids, relay.id] : active.relay_ids.filter(id => id !== relay.id) })} />
-            </label>)}
+          <fieldset><legend>Accent colour</legend><div className="palette">{palette.map(colour => <button key={colour} type="button" aria-label={`Use ${colour}`} onClick={() => patch({ colour })} style={{ background: colour }}>{active.colour === colour && <Check />}</button>)}</div></fieldset>
+          <fieldset className="load-fieldset">
+            <div className="fieldset-head">
+              <legend>Assigned loads</legend>
+              <div className="fieldset-actions">
+                <span className="load-summary-badge">{active.relay_ids.length} / {localRelays.length} · {zoneWatts(active)}W</span>
+                {localRelays.length > 0 && <button type="button" className="tiny-button" onClick={() => patch({ relay_ids: normalizeRelayIds(localRelays.map(r => r.id)) })}>All</button>}
+                {active.relay_ids.length > 0 && <button type="button" className="tiny-button" onClick={() => patch({ relay_ids: [] })}>Clear</button>}
+              </div>
+            </div>
+            <p className="field-help">Check multiple loads to assign more than one circuit to this zone.</p>
+            <div className="load-checklist">
+              {localRelays.length ? localRelays.map(relay => {
+                const otherZones = zones.filter(z => z.id !== active.id && z.relay_ids.includes(relay.id)).map(z => z.name);
+                return <div className="load-option" key={relay.id}>
+                  <label className="toggle-row">
+                    <span>
+                      <strong>{relay.name}</strong>
+                      <small>
+                        {relay.rated_wattage}W · GPIO {relay.gpio_pin ?? "—"} · {relay.appliance_type ?? "prototype"}
+                        {otherZones.length ? ` · Also in ${otherZones.join(", ")}` : ""}
+                      </small>
+                    </span>
+                    <input
+                      type="checkbox"
+                      aria-label={`Assign ${relay.name} to ${active.name}`}
+                      checked={active.relay_ids.includes(relay.id)}
+                      onChange={event => patch({
+                        relay_ids: event.target.checked
+                          ? normalizeRelayIds([...active.relay_ids, relay.id])
+                          : active.relay_ids.filter(id => id !== relay.id),
+                      })}
+                    />
+                  </label>
+                  <button type="button" className="tiny-icon-button" aria-label={`Edit ${relay.name}`} onClick={() => openEditLoadForm(relay)}><Pencil size={13} /></button>
+                </div>;
+              }) : <p className="field-help">No relay loads configured yet.</p>}
+            </div>
           </fieldset>
-          <label className="toggle-row"><span><strong>Automatic control</strong><small>Occupancy drives mapped relays</small></span><input type="checkbox" checked={active.auto_control_enabled} onChange={event => patch({ auto_control_enabled: event.target.checked })} /></label>
+          <label className="toggle-row"><span><strong>Automatic control</strong><small>Occupancy drives mapped loads</small></span><input type="checkbox" checked={active.auto_control_enabled} onChange={event => patch({ auto_control_enabled: event.target.checked })} /></label>
           <label className="toggle-row"><span><strong>Zone enabled</strong><small>Include in person assignment</small></span><input type="checkbox" checked={active.enabled} onChange={event => patch({ enabled: event.target.checked })} /></label>
-          <button className="danger-text" disabled={saving} onClick={() => run(remove)}><Trash2 size={16} />Delete zone</button>
-        </div> : <div className="empty-state">Select a zone on the preview to edit its settings.</div>}
+          <button type="button" className="danger-text" disabled={saving} onClick={() => run(remove)}><Trash2 size={16} />Delete zone</button>
+        </div> : <div className="empty-state">Select a zone to edit its layout and assigned loads.</div>}
+        <div className="load-manager">
+          <div className="fieldset-head">
+            <div>
+              <strong className="load-manager-title">Hardware loads ({localRelays.length}/{maxEspRelays})</strong>
+              <small className="field-help">Configure or add up to {maxEspRelays} ESP32 relay channels.</small>
+            </div>
+            <button
+              type="button"
+              className="tiny-button primary"
+              disabled={saving || localRelays.length >= maxEspRelays}
+              onClick={openNewLoadForm}
+            >
+              <Plus size={13} />Add load
+            </button>
+          </div>
+          {(creatingLoad || editingLoadId !== null) && <div className="load-editor-card">
+            <div className="fieldset-head">
+              <strong>{creatingLoad ? "New relay load" : `Edit load #${editingLoadId}`}</strong>
+              <button type="button" className="tiny-icon-button" aria-label="Close load editor" onClick={closeLoadForm}><X size={14} /></button>
+            </div>
+            <label>Load name<input value={loadForm.name} onChange={event => setLoadForm(f => ({ ...f, name: event.target.value }))} placeholder="e.g. Ceiling Lights" /></label>
+            <div className="inline-grid-2">
+              <label>GPIO pin<input type="number" min={0} max={48} value={loadForm.gpio_pin} onChange={event => setLoadForm(f => ({ ...f, gpio_pin: Number(event.target.value) }))} /></label>
+              <label>Wattage (W)<input type="number" min={0} max={10000} step="any" value={loadForm.rated_wattage} onChange={event => setLoadForm(f => ({ ...f, rated_wattage: Number(event.target.value) }))} /></label>
+            </div>
+            <label>Load type
+              <select value={loadForm.appliance_type} onChange={event => setLoadForm(f => ({ ...f, appliance_type: event.target.value }))}>
+                {applianceTypes.map(kind => <option key={kind} value={kind}>{kind}</option>)}
+              </select>
+            </label>
+            <label className="toggle-row">
+              <span><strong>Active-LOW relay</strong><small>Standard optocoupler boards trigger on LOW</small></span>
+              <input type="checkbox" checked={loadForm.active_low} onChange={event => setLoadForm(f => ({ ...f, active_low: event.target.checked }))} />
+            </label>
+            {creatingLoad && active && <label className="toggle-row">
+              <span><strong>Assign to {active.name}</strong><small>Automatically add to selected zone</small></span>
+              <input type="checkbox" checked={loadForm.assignToSelected} onChange={event => setLoadForm(f => ({ ...f, assignToSelected: event.target.checked }))} />
+            </label>}
+            <div className="load-editor-actions">
+              <button type="button" className="button primary" disabled={saving || !loadForm.name.trim()} onClick={() => run(submitLoadForm)}>
+                {creatingLoad ? "Create load" : "Save load"}
+              </button>
+              {editingLoadId !== null && localRelays.length > 1 && (() => {
+                const target = relayMap.get(editingLoadId);
+                return target ? <button type="button" className="danger-text" disabled={saving} onClick={() => run(() => removeLoad(target))}><Trash2 size={14} />Delete load</button> : null;
+              })()}
+            </div>
+          </div>}
+        </div>
       </aside>
     </div>
   </div>;

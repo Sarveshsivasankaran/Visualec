@@ -96,3 +96,30 @@ class SystemSettingsUpdate(BaseModel):
     deactivation_delay_seconds: float | None = Field(default=None, ge=0, le=600)
     energy_tariff_per_kwh: float | None = Field(default=None, ge=0)
     esp32_base_url: str | None = None
+
+
+class RelayCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    gpio_pin: int = Field(ge=0, le=48)
+    rated_wattage: float = Field(default=9.0, ge=0, le=10000)
+    appliance_type: str = Field(default="prototype", min_length=1, max_length=30)
+    active_low: bool = True
+
+    @field_validator("name", "appliance_type")
+    @classmethod
+    def strip_nonempty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Value must not be blank")
+        return cleaned
+
+    @field_validator("gpio_pin")
+    @classmethod
+    def valid_esp32_s3_output_pin(cls, pin: int) -> int:
+        if pin in (19, 20) or 26 <= pin <= 37:
+            raise ValueError("GPIO pin is reserved for ESP32-S3 USB, flash, or PSRAM")
+        return pin
+
+
+class RelayUpdate(RelayCreate):
+    pass
