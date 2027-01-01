@@ -45,31 +45,32 @@ brag/                            launch video (brag.mp4), inline preview (brag.w
 
 ## Run the host application
 
-Requirements: Python 3.11–3.13, Node.js 20+, a physical C270, and the ESP32-S3 on the same local network.
+Use Python 3.11 through 3.14 and Node.js 20 or later. Run the setup commands from the repository root. Keep any existing environment file.
 
 ```powershell
-cd "D:\Program files\Visualec\backend"
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
-
-# Run FastAPI backend bound to 0.0.0.0 (required for ESP32 Wi-Fi edge connectivity)
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+python -m venv backend\.venv
+backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+if (!(Test-Path backend\.env)) { Copy-Item backend\.env.example backend\.env }
+Push-Location frontend
+npm ci
+Pop-Location
 ```
 
-> [!IMPORTANT]
-> The backend **must** be launched with `--host 0.0.0.0` (not `127.0.0.1`), allowing the physical ESP32-S3 on your local Wi-Fi subnet to reach `ws://<laptop-ip>:8000/ws/edge`.
+### Local dashboard
 
-Set a long random `EDGE_DEVICE_TOKEN` in `backend/.env` and set the same value in ESP-IDF menuconfig. In another terminal:
+On Windows, double-click `Start-Visualec.cmd`. On other platforms, activate the backend environment and run `python scripts/run_local.py`. Keep the terminal open. Ctrl+C stops both processes.
 
-```powershell
-cd "D:\Program files\Visualec\frontend"
-npm install
-npm run dev
-```
+- [Dashboard](http://127.0.0.1:5187/)
+- [API docs](http://127.0.0.1:8187/docs)
+- [Health](http://127.0.0.1:8187/api/system/health)
 
-Open `http://localhost:5173`; OpenAPI is at `http://localhost:8000/docs`. The edge device connects to `ws://<laptop-ip>:8000/ws/edge` and supplies the matching `X-Device-Token` header. For Docker Compose, set `EDGE_DEVICE_TOKEN` in the shell before startup. Use a trusted network for the dashboard and control API.
+The launcher binds to loopback by default. Click **Start camera** on the dashboard to begin capture, or pass `--camera` when starting the launcher. Health reports degraded while a camera or controller is offline. Use `--ui-port` and `--api-port` to change the ports together with the frontend connection settings.
+
+### Connect a Wi-Fi controller
+
+Set a long random `EDGE_DEVICE_TOKEN` in `backend/.env` and use the same token on the board. The ESP32-S3 sends it in the `X-Device-Token` header. The USB cable provides serial diagnostics and flashing. Live telemetry uses Wi-Fi.
+
+On a trusted network, start the launcher with `--lan --api-port 8000` for a board configured to reach `ws://<laptop-ip>:8000/ws/edge`. This exposes the entire control API to other devices on that network. The dashboard stays on loopback. If port 8000 is in use, select another API port and update the board's URL to match. For Docker Compose, set `EDGE_DEVICE_TOKEN` in the shell before startup.
 
 ## Build and flash the ESP32-S3 firmware
 
@@ -78,31 +79,20 @@ Requirements: ESP-IDF v5.3+ installed, ESP32-S3 board with Octal PSRAM (N16R8 re
 ### 1. Build the firmware
 Open the **ESP-IDF 5.3+ PowerShell** terminal:
 ```powershell
-cd "D:\Program files\Visualec\firmware\visualec_edge_espidf"
+cd firmware\visualec_edge_espidf
 idf.py set-target esp32s3
 idf.py build
 ```
 
 ### 2. Flash to ESP32-S3
 
-#### Option A: Direct ROM Flashing with esptool (Recommended on Windows / USB-Serial-JTAG)
-Direct ROM mode (`--no-stub`) bypasses RAM stub UART packet drops over Windows USB-JTAG:
-```powershell
-# Flash application binary only (fast updates):
-python -m esptool --chip esp32s3 -p COM11 --no-stub write_flash -u 0x20000 build/visualec_edge.bin
+Use the detected serial port in place of COM11. Use the generated flash plan so that the selected model partition is written along with the application, bootloader and partition table. Check the relay wiring before flashing.
 
-# Or flash complete clean firmware (bootloader + partition table + app):
-python -m esptool --chip esp32s3 -p COM11 --no-stub write_flash `
-  0x0 build/bootloader/bootloader.bin `
-  0x8000 build/partition_table/partition-table.bin `
-  0x20000 build/visualec_edge.bin
-```
-
-#### Option B: Standard ESP-IDF Flashing & Monitor
 ```powershell
 idf.py -p COM11 flash monitor
 ```
-*(Press `Ctrl+]` to exit the serial monitor).*
+
+Press Ctrl+] to exit the serial monitor.
 
 ### 3. Wi-Fi and Backend Configuration
 - **First-Boot Web Portal**: The ESP32-S3 hosts a setup portal. With no saved Wi-Fi network, it starts in setup-only mode:
@@ -149,9 +139,9 @@ Measured against physical device `visualec_esp32s3_1` (see [firmware/visualec_ed
 ## Verification
 
 ```powershell
-cd "D:\Program files\Visualec\backend"
-pytest -q
-cd ..\frontend
+backend\.venv\Scripts\python.exe -m pytest backend/tests -q
+cd frontend
+npm test
 npm run lint
 npm run build
 ```

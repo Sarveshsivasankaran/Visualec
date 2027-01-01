@@ -93,4 +93,4 @@
 .summary-banner-item small{display:block;font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-top:2px}
 @media(max-width:1100px){.analytics-multi-grid{grid-template-columns:1fr}.donut-wrap{flex-direction:column}.circuit-legend-list{padding-left:0;margin-top:16px;width:100%}}
 @media(max-width:700px){.analytics-summary-banner{grid-template-columns:1fr;gap:14px}.chart-view-tabs{width:100%}.chart-view-tabs button{flex:1;justify-content:center;padding:7px 8px;font-size:10px}}
-
+.camera-toggle{position:absolute;bottom:12px;left:12px;z-index:1;background:#142335;color:var(--text,#e8f0fa)}

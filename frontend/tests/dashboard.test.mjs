@@ -62,6 +62,12 @@ test("an unmapped zone cannot control another circuit", () => {
   assert.equal(switches(html).length, 0);
 });
 
+test("camera control follows capture state and waits for telemetry", () => {
+  assert.match(render(), /Start camera/);
+  assert.match(render({ camera: { ...state.camera, running: true } }), /Stop camera/);
+  assert.match(render({}, false), /<button[^>]*camera-toggle[^>]*disabled/);
+});
+
 test("latency needs a live measurement", () => {
   assert.doesNotMatch(render(), /High latency|Within target/);
   const slow = { edge: { ...state.edge, round_trip_ms: 220 } };

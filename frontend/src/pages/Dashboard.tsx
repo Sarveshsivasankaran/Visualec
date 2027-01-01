@@ -142,6 +142,7 @@ function ZoneCard({ zone, state }: ZoneProps) {
 }
 
 export default function Dashboard({ state: telemetry, connected }: { state: SystemState; connected: boolean }) {
+  const [cameraBusy, setCameraBusy] = useState(false);
   const [emergencyBusy, setEmergencyBusy] = useState(false);
   const [error, setError] = useState("");
   const state: SystemState = connected ? telemetry : {
@@ -152,6 +153,19 @@ export default function Dashboard({ state: telemetry, connected }: { state: Syst
   };
   const energy = state.energy;
   const capacity = state.relays.reduce((sum, relay) => sum + relay.rated_wattage, 0);
+
+  async function toggleCamera() {
+    if (!connected || cameraBusy) return;
+    setCameraBusy(true);
+    setError("");
+    try {
+      await request(state.camera.running ? "/api/camera/stop" : "/api/camera/start", { method: "POST" });
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setCameraBusy(false);
+    }
+  }
 
   async function emergency() {
     const message = state.emergency
@@ -250,10 +264,14 @@ export default function Dashboard({ state: telemetry, connected }: { state: Syst
             ) : (
               <div className="hardware-offline">
                 <CameraOff />
-                <strong>Camera unavailable</strong>
-                <span>{state.camera.error ?? "Connect the Logitech C270 to start real-time tracking."}</span>
+                <strong>{connected && !state.camera.running ? "Camera stopped" : "Camera unavailable"}</strong>
+                <span>{state.camera.error ?? (state.camera.running ? "Waiting for a camera frame." : "Start the camera to see the live feed.")}</span>
               </div>
             )}
+            <button type="button" className="button camera-toggle" onClick={toggleCamera}
+              disabled={!connected || cameraBusy}>
+              {state.camera.running ? "Stop camera" : "Start camera"}
+            </button>
             <div className="feed-status"><Camera size={14} />{state.camera.health}</div>
           </div>
         </article>
