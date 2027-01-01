@@ -4,7 +4,9 @@ import asyncio
 import json
 import math
 import time
+from collections import deque
 from dataclasses import dataclass
+from uuid import uuid4
 from typing import Any
 
 import cv2
@@ -33,6 +35,9 @@ class EdgeInferenceService:
         self.websocket: WebSocket | None = None
         self._send_lock = asyncio.Lock()
         self._frame_sequence = 0
+        self._session = uuid4().hex
+        self._measurements: deque[dict] = deque(maxlen=128)
+        self._completion_times: deque[float] = deque(maxlen=128)
         self._pending_frame: PendingFrame | None = None
         self._latest_result: list[dict[str, Any]] | None = None
         self._last_send_at = 0.0
@@ -50,7 +55,32 @@ class EdgeInferenceService:
     def ready(self) -> bool:
         return self.connected and self.state.detection.model_loaded
 
+    def measurements(self, after: int) -> dict:
+        # Called on the same event loop as incoming frames. Never retain images here.
+        return {
+            "session": self._session,
+            "ready": (self.ready and self.state.camera.connected and self.state.detection.running
+                      and not self.state.emergency and self.state.detection.error is None),
+            "device_id": self.state.edge.device_id,
+            "model_version": self.state.edge.model_version,
+            "firmware_version": self.state.edge.firmware_version,
+            "camera_index": self.state.camera.index,
+            "camera_fps": self.state.camera.fps,
+            "completed_frames": self.state.edge.completed_frames,
+            "dropped_keyframes": self.state.edge.dropped_keyframes,
+            "timed_out_frames": self.state.edge.timed_out_frames,
+            "late_results": self.state.edge.late_results,
+            "monotonic_seconds": time.monotonic(),
+            "frames": [sample for sample in self._measurements if sample["sequence"] > after],
+        }
+
     def discard_frames(self) -> None:
+        if self._measurements or self._pending_frame is not None:
+            self._session = uuid4().hex
+        self._measurements.clear()
+        self._completion_times.clear()
+        self.state.detection.fps = self.state.edge.inference_fps = 0.0
+        self.state.edge.inference_ms = self.state.detection.inference_ms = self.state.edge.round_trip_ms = 0.0
         self._pending_frame = self._latest_result = self.last_result_at = None
         self._previous_motion_gray = None
         self._last_send_at = self._last_occupancy_send = 0.0
@@ -61,6 +91,7 @@ class EdgeInferenceService:
         if previous is not None:
             await self.disconnect(previous)
         self.websocket = websocket
+        self._session = uuid4().hex
         if previous is not None:
             try:
                 await previous.close(code=1012, reason="superseded by a new edge connection")
@@ -74,11 +105,8 @@ class EdgeInferenceService:
             return
         self.websocket = None
         self.discard_frames()
-        self.state.detection.fps = self.state.edge.round_trip_ms = 0.0
-        self.state.edge.inference_ms = self.state.detection.inference_ms = 0.0
         self.state.esp32_connected = False
         self.state.edge.connected = False
-        self.state.edge.inference_fps = 0.0
         self.state.detection.model_loaded = False
         self.state.detection.error = "ESP32-S3 edge inference offline"
         for future in self._pending_commands.values():
@@ -126,11 +154,16 @@ class EdgeInferenceService:
         if not self.ready or not self.state.detection.running or self.state.emergency:
             return False
         now = time.monotonic()
+        if self.last_result_at is not None and now - self.last_result_at > (
+            self.settings.edge_mandatory_refresh_seconds + self.settings.edge_inference_timeout_seconds
+        ):
+            self._completion_times.clear()
+            self.state.edge.inference_fps = self.state.detection.fps = self.state.edge.round_trip_ms = 0.0
         if self._pending_frame is not None:
             if now - self._pending_frame.sent_at <= self.settings.edge_inference_timeout_seconds:
-                self.state.edge.dropped_keyframes += 1
                 return False
             self.state.edge.timed_out_frames += 1
+            self.state.edge.dropped_keyframes += 1
             self.state.detection.error = "Edge inference timed out"
             self._pending_frame = None
         cadence = self._cadence_seconds(motion_score, force)
@@ -158,6 +191,7 @@ class EdgeInferenceService:
         try:
             await self.send_binary(packet)
         except Exception:
+            self.state.edge.dropped_keyframes += 1
             await self.disconnect(session)
             return False
         if self.websocket is not session:
@@ -225,16 +259,22 @@ class EdgeInferenceService:
 
         from ..database import SessionLocal
         from ..models import Relay, Zone
-        from .zone_service import ZoneService
 
         with SessionLocal() as db:
             zones = list(db.scalars(select(Zone).options(selectinload(Zone.mappings)).order_by(Zone.id)).all())
             relays = list(db.scalars(select(Relay).order_by(Relay.id)).all())
-            zone_payload = [ZoneService.serialize(zone) for zone in zones]
-            # Suppress automatic decisions on the device without changing saved mappings.
-            if self.state.mode == "manual" and not self.state.emergency:
-                for zone in zone_payload:
-                    zone["auto_control_enabled"] = False
+            # Polygon coordinates and display metadata stay on the host. The ESP
+            # persists this message as one NVS string, even for eight complex zones.
+            allow_auto = self.state.mode != "manual" or self.state.emergency
+            zone_payload = [
+                {
+                    "id": zone.id,
+                    "enabled": zone.enabled,
+                    "relay_ids": [item.relay_id for item in zone.mappings],
+                    "auto_control_enabled": allow_auto and all(item.auto_control_enabled for item in zone.mappings),
+                }
+                for zone in zones
+            ]
             relay_payload = [
                 {
                     "id": relay.id,
@@ -382,6 +422,7 @@ class EdgeInferenceService:
             return
         if time.monotonic() - pending.sent_at > self.settings.edge_inference_timeout_seconds:
             self._pending_frame = None
+            self.state.edge.dropped_keyframes += 1
             self.state.edge.late_results += 1
             self.state.detection.error = "Edge inference timed out"
             return
@@ -405,14 +446,24 @@ class EdgeInferenceService:
                 "confidence": round(confidence, 3),
                 "tracking_id": None,
             })
-        round_trip_ms = (time.monotonic() - pending.sent_at) * 1000
+        now = time.monotonic()
+        round_trip_ms = (now - pending.sent_at) * 1000
         self._pending_frame = None
         self._latest_result = detections
-        self.last_result_at = time.monotonic()
+        self.last_result_at = now
         self.state.edge.inference_ms = round(inference_ms, 1)
         self.state.edge.round_trip_ms = round(round_trip_ms, 1)
-        self.state.edge.inference_fps = round(1000 / inference_ms, 1) if inference_ms > 0 else 0.0
+        times = self._completion_times
+        times.append(now)
+        while len(times) > 2 and times[1] <= now - 2:
+            times.popleft()
+        elapsed = now - times[0]
+        self.state.edge.inference_fps = round((len(times) - 1) / elapsed, 1) if elapsed > 0 else 0.0
         self.state.edge.completed_frames += 1
+        self._measurements.append({
+            "sequence": self.state.edge.completed_frames, "frame_id": frame_id,
+            "inference_ms": inference_ms, "round_trip_ms": round_trip_ms,
+        })
         self.state.detection.inference_ms = self.state.edge.inference_ms
         self.state.detection.fps = self.state.edge.inference_fps
         self.state.detection.error = None

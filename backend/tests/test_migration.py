@@ -49,6 +49,7 @@ def test_settings_delivered_and_stop_survives_hello(client):
         ws.send_json(HELLO)
         assert ws.receive_json()["type"] == "hello_ack"
         config = ws.receive_json()
+        assert config["zones"][0] == {"id": 1, "enabled": True, "relay_ids": [1], "auto_control_enabled": True}
         assert not client.get("/api/detection/status").json()["running"]
         assert client.put("/api/settings", json={"activation_delay_seconds": 4}).is_success
         changed = ws.receive_json()

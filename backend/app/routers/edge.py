@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 
 router = APIRouter(prefix="/api/edge", tags=["edge"])
@@ -7,6 +7,11 @@ router = APIRouter(prefix="/api/edge", tags=["edge"])
 @router.get("/status")
 def status(request: Request) -> dict:
     return request.app.state.runtime_state.snapshot()["edge"]
+
+
+@router.get("/measurements")
+async def measurements(request: Request, after: int = Query(0, ge=0)) -> dict:
+    return request.app.state.edge_service.measurements(after)
 
 
 @router.post("/sync-config")
