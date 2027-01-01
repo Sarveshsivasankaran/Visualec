@@ -117,7 +117,7 @@ def _tune_edge_socket(websocket: WebSocket) -> None:
                     logger.info(f"[_tune_edge_socket] Socket tuned successfully on {attr}!")
                     break
         if not tuned:
-            logger.warning(f"[_tune_edge_socket] Could not find socket to tune on websocket: {dir(websocket)}")
+            logger.debug("Socket tuning unavailable for this WebSocket implementation")
     except Exception as exc:
         logger.warning(f"[_tune_edge_socket] Exception: {exc}")
 
@@ -133,8 +133,10 @@ async def edge_websocket_endpoint(websocket: WebSocket) -> None:
     supplied = websocket.query_params.get("token") or websocket.headers.get("x-device-token", "")
     await websocket.accept()
     _tune_edge_socket(websocket)
-    if not configured or not hmac.compare_digest(configured, supplied):
-        logger.warning(f"[EDGE WS] Auth rejected! configured={configured!r}, supplied={supplied!r}")
+    if configured in {"", "change-this-edge-token", "replace-with-a-long-random-token"} or not hmac.compare_digest(
+        configured.encode(), supplied.encode()
+    ):
+        logger.warning("Edge authentication failed")
         await websocket.close(code=1008, reason="invalid device token")
         return
     service: EdgeInferenceService = websocket.app.state.edge_service
@@ -149,8 +151,11 @@ async def edge_websocket_endpoint(websocket: WebSocket) -> None:
             text = message.get("text")
             bytes_payload = message.get("bytes")
             if text is not None:
-                logger.info(f"[EDGE WS] Text payload received: {text[:100]}")
+                if websocket is not service.websocket:
+                    break
                 await service.handle_text(text)
+                if websocket is not service.websocket:
+                    break
             elif bytes_payload is not None:
                 logger.info(f"[EDGE WS] Bytes payload received: len={len(bytes_payload)}")
     except (WebSocketDisconnect, Exception) as exc:

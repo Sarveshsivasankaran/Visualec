@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 
 router = APIRouter(prefix="/api/edge", tags=["edge"])
@@ -12,6 +12,9 @@ def status(request: Request) -> dict:
 @router.post("/sync-config")
 async def sync_config(request: Request) -> dict:
     edge = request.app.state.edge_service
+    if not edge.ready:
+        raise HTTPException(503, "Edge device is not ready")
     edge.bump_configuration_revision()
-    await edge.send_current_config()
+    if not await edge.sync_current_config():
+        raise HTTPException(503, "Configuration delivery failed")
     return {"success": True, "configuration_revision": edge.state.edge.configuration_revision}

@@ -1,6 +1,6 @@
 # ESP32-S3 wiring guide
 
-Default control pins are GPIO 4, 5, 6, and 7 for relays 1–4. Connect ESP32 ground to the relay module logic ground and use the module specified logic/power supply. Many boards are active-LOW; configure the active-low setting before flashing.
+The ESP-IDF startup defaults and new host databases use GPIO 4, 5 and 6. A saved device configuration or existing database can override them. The separate Arduino rollback sketch uses GPIO 18 for relay 3. Verify the physical pin mapping before switching firmware. Connect ESP32 ground to the relay module logic ground and use the module specified logic/power supply. Many boards are active-LOW; configure the active-low setting before flashing.
 
 Prototype procedure:
 

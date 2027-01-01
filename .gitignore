@@ -16,6 +16,8 @@ dist/
 ml/data/
 ml/artifacts/
 firmware/visualec_edge_espidf/build/
+firmware/visualec_edge_espidf/relay-check
+firmware/visualec_edge_espidf/relay-check.exe
 firmware/visualec_edge_espidf/sdkconfig
 firmware/visualec_edge_espidf/sdkconfig.artifact.generated
 *.pptx.inspect.ndjson

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from ..schemas import SystemSettingsUpdate
 
@@ -25,10 +25,12 @@ def get_settings(request: Request) -> dict:
 
 
 @router.put("")
-def update(payload: SystemSettingsUpdate, request: Request) -> dict:
+async def update(payload: SystemSettingsUpdate, request: Request) -> dict:
     values = payload.model_dump(exclude_none=True)
     state = request.app.state.runtime_state
     if "mode" in values:
+        if state.emergency and values["mode"] != "manual":
+            raise HTTPException(409, "Reset the emergency stop before changing mode")
         state.mode = values["mode"]
     if "activation_delay_seconds" in values:
         request.app.state.occupancy_service.activation_delay = values["activation_delay_seconds"]
@@ -40,8 +42,9 @@ def update(payload: SystemSettingsUpdate, request: Request) -> dict:
         request.app.state.energy_service.settings.energy_tariff_per_kwh = values["energy_tariff_per_kwh"]
     if "esp32_base_url" in values:
         request.app.state.relay_service.settings.esp32_base_url = values["esp32_base_url"].rstrip("/")
-        request.app.state.runtime_state.esp32_connected = False
-    if any(key in values for key in ("activation_delay_seconds", "deactivation_delay_seconds")):
+        if not request.app.state.edge_service.connected:
+            state.esp32_connected = False
+    if any(key in values for key in ("mode", "activation_delay_seconds", "deactivation_delay_seconds")):
         request.app.state.edge_service.bump_configuration_revision()
-        request.app.state.edge_service.schedule_current_config()
+        await request.app.state.edge_service.sync_current_config()
     return {"success": True, **values}

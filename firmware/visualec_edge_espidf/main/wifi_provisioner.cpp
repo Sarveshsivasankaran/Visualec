@@ -120,8 +120,10 @@ const char kPortalHtml[] = R"rawhtml(<!DOCTYPE html>
         <input type="text" id="ws_url" name="ws_url" value="%WS_URL%">
       </div>
       <div class="field">
-        <label for="token">Device Token</label>
-        <input type="password" id="token" name="token" value="%TOKEN%">
+        <label for="current_token">Current token (for changes after setup)</label>
+        <input type="password" id="current_token" name="current_token" autocomplete="off">
+        <label for="token">New device token</label>
+        <input type="password" id="token" name="token" placeholder="Leave blank to keep the configured token" autocomplete="new-password">
       </div>
       <button type="submit" class="btn">Save & Connect</button>
     </form>
@@ -161,23 +163,33 @@ void delayed_restart_task(void *)
     esp_restart();
 }
 
+std::string attribute_escape(const std::string &text)
+{
+    std::string escaped;
+    for (char c : text) {
+        switch (c) {
+            case '&': escaped += "&amp;"; break;
+            case '"': escaped += "&quot;"; break;
+            case '<': escaped += "&lt;"; break;
+            case '>': escaped += "&gt;"; break;
+            default: escaped += c;
+        }
+    }
+    return escaped;
+}
+
 esp_err_t root_get_handler(httpd_req_t *req)
 {
     std::string page = kPortalHtml;
 
     size_t pos_ssid = page.find("%SSID%");
     if (pos_ssid != std::string::npos) {
-        page.replace(pos_ssid, 6, s_current_config.ssid);
+        page.replace(pos_ssid, 6, attribute_escape(s_current_config.ssid));
     }
     size_t pos_ws = page.find("%WS_URL%");
     if (pos_ws != std::string::npos) {
-        page.replace(pos_ws, 8, s_current_config.ws_url.empty() ? CONFIG_VISUALEC_BACKEND_WS_URL : s_current_config.ws_url);
+        page.replace(pos_ws, 8, attribute_escape(s_current_config.ws_url));
     }
-    size_t pos_tok = page.find("%TOKEN%");
-    if (pos_tok != std::string::npos) {
-        page.replace(pos_tok, 7, s_current_config.device_token.empty() ? CONFIG_VISUALEC_DEVICE_TOKEN : s_current_config.device_token);
-    }
-
     httpd_resp_set_type(req, "text/html");
     return httpd_resp_send(req, page.c_str(), page.length());
 }
@@ -191,7 +203,7 @@ esp_err_t captive_redirect_handler(httpd_req_t *req)
 
 esp_err_t save_post_handler(httpd_req_t *req)
 {
-    char buf[1024] = {};
+    char buf[3072] = {};
     int received = 0;
     int remaining = req->content_len;
 
@@ -217,6 +229,12 @@ esp_err_t save_post_handler(httpd_req_t *req)
     std::string ws_url = get_form_field(body, "ws_url");
     std::string token = get_form_field(body, "token");
 
+    const auto &current = s_current_config.device_token;
+    if (!s_current_config.ssid.empty() && !current.empty() && current != "change-this-edge-token" &&
+        get_form_field(body, "current_token") != current) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Current device token required");
+        return ESP_OK;
+    }
     if (ssid.empty()) {
         const char *err = "SSID cannot be empty.";
         httpd_resp_set_status(req, "400 Bad Request");
@@ -228,7 +246,14 @@ esp_err_t save_post_handler(httpd_req_t *req)
     cfg.ssid = ssid;
     cfg.password = pass;
     cfg.ws_url = ws_url.empty() ? CONFIG_VISUALEC_BACKEND_WS_URL : ws_url;
-    cfg.device_token = token.empty() ? CONFIG_VISUALEC_DEVICE_TOKEN : token;
+    cfg.device_token = token.empty() ? s_current_config.device_token : token;
+    if (cfg.device_token.empty() || cfg.device_token == "change-this-edge-token" ||
+        cfg.device_token.find_first_of("\r\n") != std::string::npos || cfg.device_token.size() > 255 ||
+        cfg.ws_url.size() > 255 || (cfg.ws_url.rfind("ws://", 0) && cfg.ws_url.rfind("wss://", 0)) ||
+        ssid.size() > 32 || pass.size() > 63) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Check Wi-Fi details, WebSocket URL and device token");
+        return ESP_OK;
+    }
 
     if (!save_edge_network_config(cfg)) {
         httpd_resp_send_500(req);
@@ -277,8 +302,8 @@ bool load_edge_network_config(EdgeNetworkConfig &out_config)
         nvs_close(nvs);
     }
 
-    if (out_config.ws_url.empty() || out_config.ws_url.find("172.16.11.87") != std::string::npos || out_config.ws_url.find("10.57.98.1") != std::string::npos) {
-        out_config.ws_url = "ws://10.182.241.125:8000/ws/edge";
+    if (out_config.ws_url.empty()) {
+        out_config.ws_url = CONFIG_VISUALEC_BACKEND_WS_URL;
     }
     if (out_config.device_token.empty()) {
         out_config.device_token = CONFIG_VISUALEC_DEVICE_TOKEN;
@@ -293,13 +318,13 @@ bool save_edge_network_config(const EdgeNetworkConfig &config)
     esp_err_t err = nvs_open(kNvsNamespace, NVS_READWRITE, &nvs);
     if (err != ESP_OK) return false;
 
-    nvs_set_str(nvs, kKeySsid, config.ssid.c_str());
-    nvs_set_str(nvs, kKeyPass, config.password.c_str());
-    nvs_set_str(nvs, kKeyWsUrl, config.ws_url.c_str());
-    nvs_set_str(nvs, kKeyToken, config.device_token.c_str());
-    nvs_commit(nvs);
+    const bool saved = nvs_set_str(nvs, kKeySsid, config.ssid.c_str()) == ESP_OK &&
+                       nvs_set_str(nvs, kKeyPass, config.password.c_str()) == ESP_OK &&
+                       nvs_set_str(nvs, kKeyWsUrl, config.ws_url.c_str()) == ESP_OK &&
+                       nvs_set_str(nvs, kKeyToken, config.device_token.c_str()) == ESP_OK &&
+                       nvs_commit(nvs) == ESP_OK;
     nvs_close(nvs);
-    return true;
+    return saved;
 }
 
 void start_web_config_server(const EdgeNetworkConfig &current_config)
@@ -308,7 +333,7 @@ void start_web_config_server(const EdgeNetworkConfig &current_config)
 
     httpd_config_t server_config = HTTPD_DEFAULT_CONFIG();
     server_config.max_uri_handlers = 8;
-    server_config.stack_size = 4096;
+    server_config.stack_size = 8192;
 
     if (httpd_start(&s_server, &server_config) == ESP_OK) {
         httpd_uri_t root_uri = {

@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from release_checks import validate_quality
+
 
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -38,17 +40,12 @@ def main() -> None:
     training_manifest = json.loads(args.training_manifest.read_text(encoding="utf-8"))
     if training_manifest.get("source") != "physical_logitech_c270" or training_manifest.get("synthetic_data") is not False:
         raise SystemExit("Training manifest must describe verified physical Logitech C270 frames")
-    recall_ratio = float(quality.get("student_teacher_recall_ratio", 0))
-    int8_recall_ratio = float(quality.get("int8_teacher_recall_ratio", 0))
-    int8_drop = float(quality.get("int8_map50_drop_points", 999))
-    if recall_ratio < 0.90:
-        raise SystemExit(f"Student retains only {recall_ratio:.1%} of teacher recall; required >=90%")
-    if int8_recall_ratio < 0.90:
-        raise SystemExit("INT8 host output must retain at least 90% of teacher recall")
-    if int8_drop > 3.0:
-        raise SystemExit(f"INT8 mAP50 drop is {int8_drop:.2f} points; required <=3")
-    if args.espdl.stat().st_size > 1_000_000:
-        raise SystemExit("ESP-DL artifact exceeds the 1 MB deployment budget")
+    try:
+        validated = validate_quality(quality)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if not 0 < args.espdl.stat().st_size <= 1_000_000 or not args.onnx.stat().st_size:
+        raise SystemExit("Both models must be nonempty and ESP-DL must fit the 1 MB budget")
 
     args.output.mkdir(parents=True, exist_ok=True)
     model_target = args.output / "visualec_pico.espdl"
@@ -76,7 +73,7 @@ def main() -> None:
             for target in (model_target, onnx_target, quality_target, source_target)
         },
         "quality": quality,
-        "hardware_validated": float(quality.get("esp_teacher_recall_ratio", 0)) >= 0.90,
+        "hardware_validated": validated,
         "tools": {
             "ultralytics": package_version("ultralytics"),
             "esp-ppq": package_version("esp-ppq"),

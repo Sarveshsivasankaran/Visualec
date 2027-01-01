@@ -44,6 +44,31 @@ class VisualecRuntime:
         self._heartbeat_task: asyncio.Task | None = None
         self._stop = asyncio.Event()
         self._last_people_count = 0
+        self._frame_shape = None
+        self._summary = None
+        self._summary_at = 0.0
+
+    def clear_tracking(self) -> None:
+        self.tracker.clear()
+        self.edge.discard_frames()
+        self._frame_shape = None
+        self._last_people_count = 0
+        with self.state.lock:
+            self.state.detection.people_count = 0
+            self.state.detection.detections = []
+            for zone in self.state.zones.values():
+                zone.raw_occupied = False
+                zone.people_count = 0
+
+    def _snapshot(self) -> dict:
+        payload = self.state.snapshot()
+        now = time.monotonic()
+        if self._summary is None or now - self._summary_at >= 1:
+            with SessionLocal() as db:
+                self._summary = self.energy.summary(db)
+            self._summary_at = now
+        payload["energy"] = {**self._summary, "current_power_watts": self.energy.current_power()}
+        return payload
 
     def start(self) -> None:
         self.detector.start()
@@ -72,19 +97,21 @@ class VisualecRuntime:
         while not self._stop.is_set():
             loop_started = time.monotonic()
             frame = self.camera.latest_frame(processed=False) if self.state.camera.running else None
-            if frame is None:
-                self.state.detection.people_count = 0
-                self.state.detection.detections = []
-                payload = self.state.snapshot()
-                with SessionLocal() as db:
-                    payload["energy"] = self.energy.summary(db)
-                await self.websockets.broadcast(payload)
+            self.relays.expire_overrides()
+            if frame is None or not self.state.detection.running or self.state.emergency or not self.edge.ready:
+                self.clear_tracking()
+                if frame is not None:
+                    self.camera.set_processed_frame(frame)
+                await self.websockets.broadcast(self._snapshot())
                 await asyncio.sleep(.1)
                 continue
 
+            if self._frame_shape != frame.shape:
+                self.clear_tracking()
+                self._frame_shape = frame.shape
             motion_score = self.edge.motion_score(frame)
             edge_result = self.edge.pop_latest_result()
-            if edge_result:
+            if edge_result is not None:
                 detections = self.tracker.update(edge_result, frame=frame, now=loop_started)
             else:
                 detections = self.tracker.advance(frame, now=loop_started)
@@ -98,7 +125,13 @@ class VisualecRuntime:
                     for zone_id, zone in self.state.zones.items():
                         zone.people_count = counts.get(zone_id, 0)
                         zone.raw_occupied = zone.people_count > 0
-                await self.edge.send_occupancy(counts)
+                # A missing inference is not evidence of vacancy. Let the device watchdog expire.
+                last = self.edge.last_result_at
+                if (last is not None and self.edge.ready and not self.state.emergency
+                        and self.state.detection.running and self.state.detection.error is None
+                        and loop_started - last <= self.edge.settings.edge_mandatory_refresh_seconds
+                        + self.edge.settings.edge_inference_timeout_seconds):
+                    await self.edge.send_occupancy(counts)
                 self.state.detection.detections = detections
                 self.state.detection.people_count = len(detections)
                 if len(detections) != self._last_people_count:
@@ -122,8 +155,6 @@ class VisualecRuntime:
                             tracking_id=detection.get("tracking_id"),
                         ))
                     db.commit()
-                payload = self.state.snapshot()
-                payload["energy"] = self.energy.summary(db)
-            await self.websockets.broadcast(payload)
+            await self.websockets.broadcast(self._snapshot())
             elapsed = time.monotonic() - loop_started
             await asyncio.sleep(max(0.001, target_period - elapsed))

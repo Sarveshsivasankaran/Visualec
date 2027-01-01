@@ -20,7 +20,7 @@ def start_for(period: str) -> datetime:
 
 @router.get("/summary")
 def summary(request: Request, period: str = Query("daily", pattern="^(daily|weekly|monthly)$"), db: Session = Depends(get_db)) -> dict:
-    return request.app.state.energy_service.summary(db, start_for(period))
+    return request.app.state.energy_service.summary(db, start_for(period), buckets={"daily": 24, "weekly": 7, "monthly": 30}[period])
 
 
 @router.get("/occupancy")
@@ -30,8 +30,8 @@ def occupancy(period: str = Query("daily", pattern="^(daily|weekly|monthly)$"), 
 
 
 @router.get("/energy")
-def energy(request: Request, period: str = "daily", db: Session = Depends(get_db)) -> dict:
-    return request.app.state.energy_service.summary(db, start_for(period))
+def energy(request: Request, period: str = Query("daily", pattern="^(daily|weekly|monthly)$"), db: Session = Depends(get_db)) -> dict:
+    return request.app.state.energy_service.summary(db, start_for(period), buckets={"daily": 24, "weekly": 7, "monthly": 30}[period])
 
 
 @router.get("/events")

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -57,7 +58,7 @@ struct FramePacket {
 struct FrameSlot {
     FramePacket packet;
     uint8_t *pixel_buffer;
-    bool in_use;
+    std::atomic<bool> in_use{false};
 };
 
 struct RelayChange {
@@ -71,15 +72,15 @@ QueueHandle_t g_frame_queue = nullptr;
 QueueHandle_t g_relay_event_queue = nullptr;
 SemaphoreHandle_t g_send_mutex = nullptr;
 esp_websocket_client_handle_t g_websocket = nullptr;
-bool g_websocket_connected = false;
+std::atomic<bool> g_websocket_connected{false};
 uint32_t g_configuration_revision = 0;
-float g_confidence_threshold = 0.45f;
+std::atomic<float> g_confidence_threshold{0.45f};
 uint8_t *g_fragment_buffer = nullptr;
 size_t g_fragment_length = 0;
 size_t g_fragment_received = 0;
 uint8_t g_fragment_opcode = 0;
 nvs_handle_t g_nvs = 0;
-volatile bool g_occupancy_dirty = false;
+std::atomic<bool> g_occupancy_dirty{false};
 static FrameSlot s_frame_slots[2] = {};
 
 uint16_t read_u16_le(const uint8_t *data)
@@ -127,12 +128,12 @@ void send_error(const char *code, const char *message)
     cJSON_Delete(document);
 }
 
-void send_ack(const char *command_id, int relay_id = 0, const char *requested_state = nullptr)
+void send_ack(const char *command_id, int relay_id = 0, const char *requested_state = nullptr, bool success = true)
 {
     cJSON *document = cJSON_CreateObject();
     cJSON_AddStringToObject(document, "type", "ack");
     cJSON_AddStringToObject(document, "command_id", command_id ? command_id : "");
-    cJSON_AddBoolToObject(document, "success", true);
+    cJSON_AddBoolToObject(document, "success", success);
     cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision);
     if (relay_id > 0) {
         const bool state = g_relays.relay_state(relay_id);
@@ -149,7 +150,7 @@ void send_ack(const char *command_id, int relay_id = 0, const char *requested_st
 void relay_changed(int relay_id, bool state, const char *reason)
 {
     RelayChange change = {.relay_id = relay_id, .state = state, .reason = {}};
-    strlcpy(change.reason, reason, sizeof(change.reason));
+    std::snprintf(change.reason, sizeof(change.reason), "%s", reason);
     xQueueSend(g_relay_event_queue, &change, 0);
 }
 
@@ -222,6 +223,7 @@ void handle_config(cJSON *message, const char *raw_json, bool persist)
 
     const cJSON *zones = cJSON_GetObjectItemCaseSensitive(message, "zones");
     if (cJSON_IsArray(zones)) {
+        bool present[RelayController::kMaxZones] = {};
         const cJSON *zone = nullptr;
         cJSON_ArrayForEach(zone, zones) {
             const cJSON *id = cJSON_GetObjectItemCaseSensitive(zone, "id");
@@ -238,8 +240,14 @@ void handle_config(cJSON *message, const char *raw_json, bool persist)
             }
             const bool active = (!cJSON_IsBool(enabled) || cJSON_IsTrue(enabled)) &&
                                 (!cJSON_IsBool(auto_control) || cJSON_IsTrue(auto_control));
-            g_relays.configure_zone(id->valueint, relay_mask, active);
+            if (g_relays.configure_zone(id->valueint, relay_mask, active)) {
+                present[id->valueint - 1] = true;
+            }
         }
+        for (int i = 0; i < RelayController::kMaxZones; ++i) {
+            if (!present[i]) g_relays.configure_zone(i + 1, 0, false);
+        }
+        g_occupancy_dirty = true;
     }
     if (persist && raw_json) persist_config(raw_json);
     ESP_LOGI(kTag, "Applied configuration revision %lu", static_cast<unsigned long>(g_configuration_revision));
@@ -286,8 +294,8 @@ void handle_text_message(const char *text, size_t length)
         const cJSON *state = cJSON_GetObjectItemCaseSensitive(message, "state");
         const cJSON *duration = cJSON_GetObjectItemCaseSensitive(message, "duration_seconds");
         if (cJSON_IsNumber(relay_id) && cJSON_IsString(state) && cJSON_IsNumber(duration)) {
-            g_relays.manual_override(relay_id->valueint, strcmp(state->valuestring, "on") == 0, duration->valuedouble, esp_timer_get_time());
-            send_ack(command, relay_id->valueint, state->valuestring);
+            const bool accepted = g_relays.manual_override(relay_id->valueint, strcmp(state->valuestring, "on") == 0, duration->valuedouble, esp_timer_get_time());
+            send_ack(command, relay_id->valueint, state->valuestring, accepted);
         }
     } else if (cJSON_IsString(type) && strcmp(type->valuestring, "manual_override_cancel") == 0) {
         const cJSON *relay_id = cJSON_GetObjectItemCaseSensitive(message, "relay_id");
@@ -299,18 +307,24 @@ void handle_text_message(const char *text, size_t length)
     } else if (cJSON_IsString(type) && strcmp(type->valuestring, "emergency") == 0) {
         const cJSON *active = cJSON_GetObjectItemCaseSensitive(message, "active");
         if (cJSON_IsBool(active)) {
-            g_relays.set_emergency(cJSON_IsTrue(active));
-            nvs_set_u8(g_nvs, "emergency", cJSON_IsTrue(active) ? 1 : 0);
-            nvs_commit(g_nvs);
-            g_relays.tick(esp_timer_get_time());
-            send_ack(command);
+            const bool stop = cJSON_IsTrue(active);
+            if (stop) {
+                g_relays.set_emergency(true);
+                g_relays.tick(esp_timer_get_time());
+            }
+            if (nvs_set_u8(g_nvs, "emergency", stop ? 1 : 0) != ESP_OK || nvs_commit(g_nvs) != ESP_OK) {
+                send_error("emergency_storage", "Unable to persist emergency state");
+            } else {
+                if (!stop) g_relays.set_emergency(false);
+                send_ack(command);
+            }
         }
     } else if (cJSON_IsString(type) && strcmp(type->valuestring, "relay_command") == 0) {
         const cJSON *relay_id = cJSON_GetObjectItemCaseSensitive(message, "relay_id");
         const cJSON *state = cJSON_GetObjectItemCaseSensitive(message, "state");
         if (cJSON_IsNumber(relay_id) && cJSON_IsString(state)) {
-            g_relays.manual_override(relay_id->valueint, strcmp(state->valuestring, "on") == 0, 0.25f, esp_timer_get_time());
-            send_ack(command, relay_id->valueint, state->valuestring);
+            const bool accepted = g_relays.manual_override(relay_id->valueint, strcmp(state->valuestring, "on") == 0, 0.25f, esp_timer_get_time());
+            send_ack(command, relay_id->valueint, state->valuestring, accepted);
         }
     }
     cJSON_Delete(message);
@@ -324,6 +338,10 @@ void enqueue_frame(const uint8_t *packet, size_t length)
     }
     const uint16_t width = read_u16_le(packet + 20);
     const uint16_t height = read_u16_le(packet + 22);
+    if (width != kMaxFrameWidth || height != kMaxFrameHeight) {
+        send_error("invalid_dimensions", "Expected a 288x160 frame");
+        return;
+    }
     const size_t pixel_bytes = static_cast<size_t>(width) * height * 2;
     if (length != kFrameHeaderSize + pixel_bytes || pixel_bytes > kMaxFramePixels ||
         read_u32_le(packet + 24) != crc32_standard(packet + kFrameHeaderSize, pixel_bytes)) {
@@ -437,6 +455,15 @@ void send_hello()
 {
     cJSON *document = cJSON_CreateObject();
     cJSON_AddStringToObject(document, "type", "hello");
+    cJSON_AddBoolToObject(document, "emergency", g_relays.emergency());
+    cJSON *outputs = cJSON_AddArrayToObject(document, "relay_states");
+    for (int id = 1; id <= RelayController::kMaxRelays; ++id) {
+        if (g_relays.relay_gpio_level(id) < 0) continue;
+        cJSON *output = cJSON_CreateObject();
+        cJSON_AddNumberToObject(output, "relay_id", id);
+        cJSON_AddStringToObject(output, "effective_state", g_relays.relay_state(id) ? "on" : "off");
+        cJSON_AddItemToArray(outputs, output);
+    }
     cJSON_AddNumberToObject(document, "protocol", 1);
     cJSON_AddStringToObject(document, "device_id", CONFIG_VISUALEC_DEVICE_ID);
     cJSON_AddStringToObject(document, "firmware_version", CONFIG_VISUALEC_FIRMWARE_VERSION);
@@ -465,6 +492,7 @@ void websocket_event_handler(void *, esp_event_base_t, int32_t event_id, void *e
         g_websocket_connected = true;
         g_relays.set_link_connected(true, esp_timer_get_time());
         send_hello();
+        g_occupancy_dirty = true;
     } else if (event_id == WEBSOCKET_EVENT_DISCONNECTED ||
                event_id == WEBSOCKET_EVENT_CLOSED ||
                event_id == WEBSOCKET_EVENT_FINISH) {
@@ -494,7 +522,8 @@ void inference_task(void *)
             .height = frame->height,
             .pix_type = dl::image::DL_IMAGE_PIX_TYPE_RGB565LE,
         };
-        detector.set_score_thr(g_confidence_threshold);
+        const float threshold = g_confidence_threshold.load();
+        detector.set_score_thr(threshold);
         std::list<dl::detect::result_t> &results = detector.run(image);
         const float elapsed_ms = static_cast<float>(esp_timer_get_time() - started) / 1000.0f;
 
@@ -506,17 +535,19 @@ void inference_task(void *)
             elapsed_ms);
         bool first = true;
         for (const auto &result : results) {
-            if (result.score < g_confidence_threshold || result.box.size() < 4) continue;
-            if (!first) {
-                written += snprintf(json_buf + written, sizeof(json_buf) - written, ",");
-            }
+            if (result.score < threshold || result.box.size() < 4) continue;
+            // snprintf returns the required length even when it truncates.
+            // Keep space for the closing array, object and null terminator.
+            const size_t remaining = sizeof(json_buf) - written;
+            const int count = snprintf(json_buf + written, remaining,
+                "%s{\"confidence\":%.3f,\"bbox\":[%d,%d,%d,%d]}",
+                first ? "" : ",", result.score, result.box[0], result.box[1], result.box[2], result.box[3]);
+            if (count < 0 || static_cast<size_t>(count) + 3 > remaining) break;
+            written += count;
             first = false;
-            written += snprintf(json_buf + written, sizeof(json_buf) - written,
-                "{\"confidence\":%.3f,\"bbox\":[%d,%d,%d,%d]}",
-                result.score, result.box[0], result.box[1], result.box[2], result.box[3]);
-            if (written >= static_cast<int>(sizeof(json_buf)) - 32) break;
         }
-        written += snprintf(json_buf + written, sizeof(json_buf) - written, "]}");
+        std::memcpy(json_buf + written, "]}", 3);
+        written += 2;
 
         xSemaphoreTake(g_send_mutex, portMAX_DELAY);
         if (g_websocket_connected && g_websocket && esp_websocket_client_is_connected(g_websocket)) {
@@ -555,8 +586,7 @@ void metrics_task(void *)
         while (xQueueReceive(g_relay_event_queue, &change, 0) == pdTRUE) {
             send_relay_change(change);
         }
-        if (g_occupancy_dirty) {
-            g_occupancy_dirty = false;
+        if (g_occupancy_dirty.exchange(false)) {
             send_occupancy_state();
         }
         const int64_t now = esp_timer_get_time();
@@ -586,6 +616,11 @@ void wifi_event_handler(void *, esp_event_base_t event_base, int32_t event_id, v
         ESP_LOGW(kTag, "Wi-Fi disconnected. Reconnecting...");
         esp_wifi_connect();
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+        // The setup hotspot is only needed until the station joins the configured LAN.
+        wifi_mode_t mode;
+        if (esp_wifi_get_mode(&mode) == ESP_OK && mode == WIFI_MODE_APSTA) {
+            ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_mode(WIFI_MODE_STA));
+        }
         ip_event_got_ip_t *event = static_cast<ip_event_got_ip_t *>(event_data);
         ESP_LOGI(kTag, "Wi-Fi connected! Station IP: " IPSTR, IP2STR(&event->ip_info.ip));
     }
@@ -612,7 +647,7 @@ void initialise_wifi()
 
     // 1. SoftAP Setup: "Visualec-Setup" (IP 192.168.4.1) for local web configuration
     wifi_config_t ap_config = {};
-    strlcpy(reinterpret_cast<char *>(ap_config.ap.ssid), "Visualec-Setup", sizeof(ap_config.ap.ssid));
+    std::memcpy(ap_config.ap.ssid, "Visualec-Setup", sizeof("Visualec-Setup"));
     ap_config.ap.ssid_len = strlen("Visualec-Setup");
     ap_config.ap.channel = 1;
     ap_config.ap.max_connection = 4;
@@ -620,8 +655,8 @@ void initialise_wifi()
 
     // 2. Station Setup: use only explicitly provisioned credentials.
     wifi_config_t sta_config = {};
-    strlcpy(reinterpret_cast<char *>(sta_config.sta.ssid), g_net_config.ssid.c_str(), sizeof(sta_config.sta.ssid));
-    strlcpy(reinterpret_cast<char *>(sta_config.sta.password), g_net_config.password.c_str(), sizeof(sta_config.sta.password));
+    std::memcpy(sta_config.sta.ssid, g_net_config.ssid.data(), std::min(g_net_config.ssid.size(), sizeof(sta_config.sta.ssid)));
+    std::snprintf(reinterpret_cast<char *>(sta_config.sta.password), sizeof(sta_config.sta.password), "%s", g_net_config.password.c_str());
     sta_config.sta.threshold.authmode = g_net_config.password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(has_wifi ? WIFI_MODE_APSTA : WIFI_MODE_AP));
@@ -643,9 +678,10 @@ void initialise_wifi()
 
 void load_persisted_state()
 {
-    nvs_open("visualec", NVS_READWRITE, &g_nvs);
+    ESP_ERROR_CHECK(nvs_open("visualec", NVS_READWRITE, &g_nvs));
     uint8_t emergency = 0;
-    nvs_get_u8(g_nvs, "emergency", &emergency);
+    const esp_err_t status = nvs_get_u8(g_nvs, "emergency", &emergency);
+    if (status != ESP_OK && status != ESP_ERR_NVS_NOT_FOUND) emergency = 1;
     g_relays.set_emergency(emergency != 0);
     nvs_get_u32(g_nvs, "config_rev", &g_configuration_revision);
     size_t length = 0;
@@ -662,7 +698,7 @@ void load_persisted_state()
     } else {
         g_relays.configure_relay(1, 4, true);
         g_relays.configure_relay(2, 5, true);
-        g_relays.configure_relay(3, 18, true);
+        g_relays.configure_relay(3, 6, true);
         g_relays.configure_zone(1, 1u << 0, true);
         g_relays.configure_zone(2, 1u << 1, true);
         g_relays.configure_zone(3, 1u << 2, true);
@@ -671,9 +707,14 @@ void load_persisted_state()
 
 void start_websocket()
 {
-    static std::string uri = g_net_config.ws_url + "?token=" + g_net_config.device_token;
+    if (g_net_config.device_token.find_first_of("\r\n") != std::string::npos) {
+        ESP_LOGE(kTag, "Invalid device token. Reconfigure through the setup portal.");
+        return;
+    }
+    static const std::string headers = "X-Device-Token: " + g_net_config.device_token + "\r\n";
     esp_websocket_client_config_t websocket_config = {};
-    websocket_config.uri = uri.c_str();
+    websocket_config.uri = g_net_config.ws_url.c_str();
+    websocket_config.headers = headers.c_str();
     websocket_config.network_timeout_ms = 5000;
     websocket_config.reconnect_timeout_ms = 2000;
     websocket_config.enable_close_reconnect = true;

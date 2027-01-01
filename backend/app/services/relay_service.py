@@ -38,6 +38,8 @@ class RelayService:
         response = await self._client.get(f"{self.settings.esp32_base_url}/relays")
         response.raise_for_status()
         payload = response.json()
+        if not isinstance(payload, dict):
+            raise RelayCommandError("Invalid relay readback")
         relays = payload.get("relays")
         if not payload.get("success") or not isinstance(relays, list):
             raise RelayCommandError("Device relay-state response is invalid")
@@ -55,20 +57,23 @@ class RelayService:
 
     async def check_health(self) -> bool:
         if self.edge_service is not None and self.edge_service.connected:
-            self.state.esp32_connected = True
-            return True
+            self.state.esp32_connected = self.edge_service.ready
+            return self.state.esp32_connected
         previous = self.state.esp32_connected
         try:
             response = await self._client.get(f"{self.settings.esp32_base_url}/health")
             response.raise_for_status()
             payload = response.json()
-            connected = bool(payload.get("success"))
+            connected = isinstance(payload, dict) and payload.get("success") is True
             if connected:
                 device_states = await self._read_device_relay_states()
-                with self.state.lock:
-                    self.state.relays.update(device_states)
+                if self.edge_service is None or not self.edge_service.connected:
+                    with self.state.lock:
+                        self.state.relays.update(device_states)
         except (httpx.HTTPError, ValueError, RelayCommandError):
             connected = False
+        if self.edge_service is not None and self.edge_service.connected:
+            return self.edge_service.ready
         self.state.esp32_connected = connected
         if connected != previous:
             self.state.alert("info" if connected else "error", "ESP32 connected" if connected else "ESP32 disconnected")
@@ -101,6 +106,10 @@ class RelayService:
         acknowledged = False
         response: dict = {}
         async with self._command_lock:
+            if desired and self.state.emergency:
+                raise RelayCommandError("Emergency stop is active")
+            if self.edge_service and self.edge_service.connected and not self.edge_service.ready:
+                raise RelayCommandError("Edge handshake incomplete")
             command_id = f"relay-{relay_id}-{time.time_ns()}"
             packet: dict[str, Any] = {
                 "command_id": command_id,
@@ -142,7 +151,11 @@ class RelayService:
                         result.raise_for_status()
                         try:
                             response = result.json()
-                            acknowledged = bool(response.get("success")) and response.get("state") == ("on" if desired else "off")
+                            acknowledged = (
+                                isinstance(response, dict) and response.get("success") is True
+                                and response.get("relay_id") == relay_id
+                                and response.get("state") == ("on" if desired else "off")
+                            )
                         except ValueError:
                             device_states = await self._read_device_relay_states()
                             acknowledged = device_states.get(relay_id) == desired
@@ -163,12 +176,15 @@ class RelayService:
                 self.state.esp32_connected = False
                 raise RelayCommandError(f"ESP32 command failed: {error}")
         elapsed = (time.perf_counter() - started) * 1000
-        relay.state = desired
-        relay.last_updated = datetime.now(timezone.utc)
-        db.add(RelayEvent(
-            relay_id=relay_id, previous_state=current, new_state=desired, source=source,
-            acknowledged=acknowledged, response_time_ms=elapsed,
-        ))
+        # The edge relay_event may arrive before the command acknowledgement.
+        db.refresh(relay)
+        if relay.state != desired:
+            relay.state = desired
+            relay.last_updated = datetime.now(timezone.utc)
+            db.add(RelayEvent(
+                relay_id=relay_id, previous_state=current, new_state=desired, source=source,
+                acknowledged=acknowledged, response_time_ms=elapsed,
+            ))
         db.commit()
         with self.state.lock:
             self.state.relays[relay_id] = desired
@@ -210,6 +226,10 @@ class RelayService:
         activation_delay_seconds: float | None = None,
         deactivation_delay_seconds: float | None = None,
     ) -> None:
+        self.expire_overrides()
+        await self._apply_automatic(db, activation_delay_seconds, deactivation_delay_seconds)
+
+    def expire_overrides(self) -> None:
         now = time.monotonic()
         expired = [relay_id for relay_id, (_state, until) in self.state.manual_overrides.items() if until <= now]
         for relay_id in expired:
@@ -222,6 +242,9 @@ class RelayService:
                 source="runtime",
                 status="automatic",
             )
+
+    async def _apply_automatic(self, db: Session, activation_delay_seconds: float | None,
+                               deactivation_delay_seconds: float | None) -> None:
         if self.state.emergency or self.state.mode == "manual" or not self.state.esp32_connected:
             return
         desired: dict[int, bool] = {}

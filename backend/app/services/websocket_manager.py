@@ -18,11 +18,14 @@ class WebSocketManager:
             self.connections.discard(websocket)
 
     async def broadcast(self, payload: dict) -> None:
-        stale = []
-        for websocket in list(self.connections):
+        if not self.connections:
+            return
+
+        async def send(websocket: WebSocket) -> None:
             try:
-                await websocket.send_json(payload)
+                async with asyncio.timeout(0.25):
+                    await websocket.send_json(payload)
             except Exception:
-                stale.append(websocket)
-        for websocket in stale:
-            await self.disconnect(websocket)
+                await self.disconnect(websocket)
+
+        await asyncio.gather(*(send(ws) for ws in list(self.connections)))

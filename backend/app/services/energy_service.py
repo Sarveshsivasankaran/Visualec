@@ -20,39 +20,82 @@ class EnergyService:
     def current_power(self) -> float:
         return round(sum(self.state.relay_wattages.get(relay_id, 0) for relay_id, on in self.state.relays.items() if on), 2)
 
-    def summary(self, db: Session, since: datetime | None = None) -> dict:
+    def summary(self, db: Session, since: datetime | None = None, *, buckets: int = 0) -> dict:
         now = datetime.now(timezone.utc)
         since = since or now - timedelta(days=1)
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=timezone.utc)
         relays = db.scalars(select(Relay)).all()
-        events = db.scalars(select(RelayEvent).where(RelayEvent.timestamp >= since).order_by(RelayEvent.timestamp)).all()
+        events = db.scalars(select(RelayEvent).where(
+            RelayEvent.timestamp.between(since, now), RelayEvent.acknowledged.is_(True)
+        ).order_by(RelayEvent.timestamp, RelayEvent.id)).all()
         wattages = {relay.id: relay.rated_wattage for relay in relays}
-        initial = {relay.id: False for relay in relays}
-        last_at = {relay.id: since for relay in relays}
-        runtime = {relay.id: 0.0 for relay in relays}
-        for event in events:
-            event_time = event.timestamp if event.timestamp.tzinfo else event.timestamp.replace(tzinfo=timezone.utc)
-            relay_id = event.relay_id
-            if initial.get(relay_id):
-                runtime[relay_id] += max(0, (event_time - last_at[relay_id]).total_seconds())
-            initial[relay_id] = event.new_state
-            last_at[relay_id] = event_time
-        for relay_id, is_on in initial.items():
-            if is_on:
-                runtime[relay_id] += max(0, (now - last_at[relay_id]).total_seconds())
-        actual = sum(energy_kwh(wattages.get(relay_id, 0), seconds) for relay_id, seconds in runtime.items())
-        duration = max(0, (now - since).total_seconds())
-        baseline = energy_kwh(sum(wattages.values()), duration)
+        initial = {}
+        for relay in relays:
+            previous = db.scalar(select(RelayEvent.new_state).where(
+                RelayEvent.relay_id == relay.id, RelayEvent.timestamp < since, RelayEvent.acknowledged.is_(True)
+            ).order_by(RelayEvent.timestamp.desc(), RelayEvent.id.desc()).limit(1))
+            if previous is not None:
+                initial[relay.id] = previous
+        runtime = dict.fromkeys(wattages, 0.0)
+        observed = dict.fromkeys(wattages, 0.0)
+        timeline = []
+        cursor = since
+        index = 0
+        saved_total = 0.0
+        # A circuit contributes neither consumption nor savings until its first known state.
+        for step in range(1, max(1, buckets) + 1):
+            end = since + (now - since) * step / max(1, buckets)
+            start = cursor
+            consumed = reference = 0.0
+            while cursor < end:
+                event = events[index] if index < len(events) else None
+                timestamp = end
+                if event is not None:
+                    timestamp = event.timestamp
+                    if timestamp.tzinfo is None:
+                        timestamp = timestamp.replace(tzinfo=timezone.utc)
+                next_time = min(end, timestamp)
+                seconds = (next_time - cursor).total_seconds()
+                for relay_id, on in initial.items():
+                    observed[relay_id] += seconds
+                    reference += wattages[relay_id] * seconds
+                    if on:
+                        runtime[relay_id] += seconds
+                        consumed += wattages[relay_id] * seconds
+                cursor = next_time
+                if event is not None and timestamp <= end:
+                    if event.relay_id in wattages:
+                        initial[event.relay_id] = event.new_state
+                    index += 1
+            duration = (end - start).total_seconds()
+            if buckets and duration > 0:
+                avoided = (reference - consumed) / 3_600_000
+                saved_total += avoided
+                timeline.append({
+                    "timestamp": start.isoformat(),
+                    "adaptive_watts": round(consumed / duration, 3) if reference else None,
+                    "baseline_watts": round(reference / duration, 3) if reference else None,
+                    "avoided_kwh": round(avoided, 6),
+                    "cumulative_cost_saved": round(saved_total * self.settings.energy_tariff_per_kwh, 2),
+                })
+        actual = sum(energy_kwh(wattages[i], seconds) for i, seconds in runtime.items())
+        baseline = sum(energy_kwh(wattages[i], seconds) for i, seconds in observed.items())
         saved = max(0, baseline - actual)
         return {
+            "has_history": bool(initial),
+            "timeline": timeline,
             "period_start": since.isoformat(),
             "current_power_watts": self.current_power(),
             "actual_energy_kwh": round(actual, 6),
             "baseline_energy_kwh": round(baseline, 6),
             "energy_saved_kwh": round(saved, 6),
             "cost_saved": round(saved * self.settings.energy_tariff_per_kwh, 2),
-            "relay_activations": sum(1 for event in events if event.new_state),
+            "relay_activations": sum(1 for event in events if event.new_state and not event.previous_state),
             "zone_usage": [
-                {"relay_id": relay.id, "name": relay.name, "runtime_seconds": round(runtime[relay.id], 1), "energy_kwh": round(energy_kwh(relay.rated_wattage, runtime[relay.id]), 6)}
+                {"relay_id": relay.id, "name": relay.name, "runtime_seconds": round(runtime[relay.id], 1),
+                 "energy_kwh": round(energy_kwh(relay.rated_wattage, runtime[relay.id]), 6),
+                 "baseline_kwh": round(energy_kwh(relay.rated_wattage, observed[relay.id]), 6)}
                 for relay in relays
             ],
         }

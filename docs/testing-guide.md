@@ -11,6 +11,20 @@ npm run build
 
 Tests cover RGB565 preprocessing, VEC1 serialization/CRC, coordinate restoration, late-result rejection, temporal tracking, polygon assignment, configuration revision handling, and the 15-event live-state limit. Disconnect the ESP and confirm the dashboard reports edge inference unavailable without local or fabricated detections.
 
+## Relay controller tests
+
+These checks run the ESP-IDF relay controller with a manually advanced clock and stand-ins for GPIO and FreeRTOS. They cover timing, output polarity, deleted zones, link recovery, emergency priority and the rejection of delayed ON commands. They do not exercise electrical outputs or concurrent tasks.
+
+Run from the project root in a shell with a host C++17 compiler.
+
+```sh
+cd firmware/visualec_edge_espidf
+c++ -std=c++17 -Imain -Itests/stubs main/relay_controller.cpp tests/relay_controller_test.cpp -o relay-check
+./relay-check
+```
+
+The test process returns zero on success. A failure returns the line number of the failed check. Keep the stub include directory out of the ESP-IDF build.
+
 ## Model gates
 
 Use held-out sessions recorded separately from training and calibration. Compare YOLOv8n teacher, floating student, quantized host graph, and physical ESP output. The release gate requires at least 90% teacher person recall and no more than a three-point mAP50 loss from floating student to INT8. Every evaluated frame must trace to a physical C270 session manifest.

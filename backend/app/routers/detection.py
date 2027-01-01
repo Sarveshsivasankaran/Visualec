@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from ..schemas import DetectionSettings
 
@@ -12,22 +12,25 @@ def status(request: Request) -> dict:
 
 @router.post("/start")
 def start(request: Request) -> dict:
+    if request.app.state.runtime_state.emergency:
+        raise HTTPException(409, "Reset the emergency stop before starting detection")
     request.app.state.detector.start()
     return {"success": True, "running": True}
 
 
 @router.post("/stop")
-def stop(request: Request) -> dict:
+async def stop(request: Request) -> dict:
     request.app.state.detector.stop()
+    request.app.state.runtime.clear_tracking()
     return {"success": True, "running": False}
 
 
 @router.put("/settings")
-def settings(payload: DetectionSettings, request: Request) -> dict:
+async def settings(payload: DetectionSettings, request: Request) -> dict:
     request.app.state.detector.configure(payload.confidence, payload.inference_interval_ms)
     request.app.state.settings.detection_confidence = payload.confidence
     request.app.state.edge_service.bump_configuration_revision()
-    request.app.state.edge_service.schedule_current_config()
+    await request.app.state.edge_service.sync_current_config()
     return {"success": True, **payload.model_dump()}
 
 

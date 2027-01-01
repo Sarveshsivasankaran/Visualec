@@ -19,7 +19,7 @@ Production edge firmware for ESP32-S3 (recommended: N16R8 with Octal PSRAM) util
 | :--- | :--- | :--- | :--- |
 | **Relay 1** | GPIO 4 | Active-LOW | Zone 1 Load |
 | **Relay 2** | GPIO 5 | Active-LOW | Zone 2 Load |
-| **Relay 3** | GPIO 18 | Active-LOW | Zone 3 Load |
+| **Relay 3** | GPIO 6 | Active-LOW | Zone 3 Load |
 
 > [!NOTE]
 > GPIO assignments and active-LOW / active-HIGH logic can be customized in code or updated dynamically over the configuration protocol.
@@ -59,9 +59,9 @@ Visualec supports **one-time local web configuration on first bootup**:
    - **Hotspot SSID**: `Visualec-Setup` (Open network, no password required)
    - **Local Web Interface**: `http://192.168.4.1/`
 2. Connect your smartphone or computer to `Visualec-Setup`. The captive portal will pop up automatically (or open `http://192.168.4.1` in your browser).
-3. Enter your local 2.4 GHz Wi-Fi SSID, Password, and Backend WebSocket URL (`ws://<YOUR_LAPTOP_IP>:8000/ws/edge`).
+3. Enter the shared device token, local 2.4 GHz Wi-Fi SSID, password and backend WebSocket URL (`ws://<YOUR_LAPTOP_IP>:8000/ws/edge`).
 4. Click **Save & Connect**. The ESP32-S3 stores the credentials in non-volatile flash (NVS), shuts down the setup hotspot, and reboots directly into normal operation.
-5. On all subsequent bootups, the board automatically connects to your saved Wi-Fi network and backend server.
+5. On subsequent boots the board connects to the saved network. The setup hotspot closes after the station acquires an IP address. For changes, open the board’s LAN address, enter the current token and re-enter the network password. A blank replacement token retains the current one.
 
 *(Optional)* You can also still pre-bake default credentials at compile time via menuconfig:
 ```powershell

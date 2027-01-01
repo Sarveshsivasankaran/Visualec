@@ -26,6 +26,7 @@ $env:SDKCONFIG_DEFAULTS = "sdkconfig.defaults;sdkconfig.release;sdkconfig.artifa
 Push-Location $firmware
 try {
     idf.py set-target esp32s3
+    if ($LASTEXITCODE -ne 0) { throw "ESP32-S3 target setup failed; nothing was flashed" }
     idf.py build
     if ($LASTEXITCODE -ne 0) { throw "Firmware build failed; nothing was flashed" }
     idf.py -p $Port flash

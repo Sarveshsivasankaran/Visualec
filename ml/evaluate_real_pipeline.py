@@ -30,13 +30,15 @@ def agreement_recall(frames: list[dict], candidate_key: str, threshold: float) -
                 if best_iou >= threshold:
                     matched_total += 1
                     unmatched.remove(best_index)
-    return matched_total / teacher_total if teacher_total else 1.0
+    if not teacher_total:
+        raise ValueError("Recall requires at least one teacher detection")
+    return matched_total / teacher_total
 
 
 def average_precision_50(frames: list[dict], candidate_key: str) -> float:
     truth_count = sum(len(frame.get("teacher", [])) for frame in frames)
     if truth_count == 0:
-        return 1.0
+        raise ValueError("AP requires at least one teacher detection")
     ranked: list[tuple[float, bool]] = []
     for frame in frames:
         truth = frame.get("teacher", [])
@@ -48,7 +50,7 @@ def average_precision_50(frames: list[dict], candidate_key: str) -> float:
             if is_true:
                 used.add(best_index)
             ranked.append((float(prediction.get("confidence", 0)), is_true))
-    ranked.sort(reverse=True)
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
     true_positives = 0
     false_positives = 0
     curve: list[tuple[float, float]] = []
@@ -78,16 +80,18 @@ def main() -> None:
     frames = payload.get("frames", [])
     if not frames:
         raise SystemExit("No held-out frames were supplied")
+    if not any(frame.get("teacher") for frame in frames):
+        raise SystemExit("No teacher detections in the held-out frames")
     float_recall = agreement_recall(frames, "float_student", 0.5)
     int8_recall = agreement_recall(frames, "int8_host", 0.5)
-    has_esp = all("esp" in frame for frame in frames)
+    has_esp = payload.get("source") == "physical_c270_and_esp32s3" and all(isinstance(frame.get("esp"), list) for frame in frames)
     if args.require_esp and (payload.get("source") != "physical_c270_and_esp32s3" or not has_esp):
         raise SystemExit("Release validation requires recorded physical ESP output for every frame")
     esp_recall = agreement_recall(frames, "esp", 0.5) if has_esp else None
     float_ap = average_precision_50(frames, "float_student")
     int8_ap = average_precision_50(frames, "int8_host")
     report = {
-        "source": "held_out_physical_c270_and_recorded_esp_packets",
+        "source": "held_out_physical_c270_and_recorded_esp_packets" if has_esp else "held_out_physical_c270",
         "synthetic_data": False,
         "frames": len(frames),
         "student_teacher_recall_ratio": float_recall,
@@ -104,6 +108,8 @@ def main() -> None:
     print(json.dumps(report, indent=2))
     if report["student_teacher_recall_ratio"] < 0.90:
         raise SystemExit("Floating student retains under 90% of teacher recall")
+    if int8_recall < 0.90 or (args.require_esp and esp_recall < 0.90):
+        raise SystemExit("INT8 host and required ESP output must retain at least 90% of teacher recall")
     if report["qat_required"]:
         raise SystemExit("PTQ lost more than three mAP50 points; run QAT using the same real frames before packaging")
 

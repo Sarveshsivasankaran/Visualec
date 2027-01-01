@@ -12,22 +12,33 @@ class ZoneCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     coordinates: list[Point] = Field(min_length=3)
     zone_type: Literal["rectangle", "polygon"] = "polygon"
-    colour: str = "#22d3ee"
+    colour: str = Field(default="#22d3ee", pattern=r"^#[0-9a-fA-F]{6}$")
     enabled: bool = True
     relay_ids: list[int] = []
     auto_control_enabled: bool = True
 
-    @field_validator("colour")
+    @field_validator("relay_ids")
     @classmethod
-    def valid_colour(cls, value: str) -> str:
-        if len(value) != 7 or not value.startswith("#"):
-            raise ValueError("colour must be a #RRGGBB value")
-        int(value[1:], 16)
-        return value
+    def distinct_relays(cls, ids: list[int]) -> list[int]:
+        if len(set(ids)) != len(ids) or any(i < 1 or i > 4 for i in ids):
+            raise ValueError("Select distinct relay IDs between 1 and 4")
+        return ids
+
+    @field_validator("coordinates")
+    @classmethod
+    def nonempty_polygon(cls, points: list[Point]) -> list[Point]:
+        area = sum(a.x * b.y - a.y * b.x for a, b in zip(points, points[1:] + points[:1]))
+        if abs(area) < 1e-12:
+            raise ValueError("Zone must enclose an area")
+        return points
 
 
 class ZoneUpdate(ZoneCreate):
     pass
+
+
+class ZoneLayoutItem(ZoneUpdate):
+    id: int = Field(ge=1, le=8)
 
 
 class ZoneRead(BaseModel):

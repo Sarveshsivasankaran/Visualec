@@ -45,8 +45,9 @@ class ZoneService:
         if db.scalar(select(Zone.id).limit(1)) is not None:
             return
         pins = [4, 5, 6]
-        relays = [Relay(id=i + 1, name=f"Zone {i + 1} prototype load", gpio_pin=pins[i], rated_wattage=9) for i in range(3)]
-        db.add_all(relays)
+        for relay_id, pin in enumerate(pins, start=1):
+            if db.get(Relay, relay_id) is None:
+                db.add(Relay(id=relay_id, name=f"Zone {relay_id} prototype load", gpio_pin=pin, rated_wattage=9))
         for index in range(3):
             left, right = index / 3, (index + 1) / 3
             zone = Zone(
@@ -58,7 +59,7 @@ class ZoneService:
             )
             db.add(zone)
             db.flush()
-            db.add(ZoneRelayMapping(zone_id=zone.id, relay_id=relays[index].id, auto_control_enabled=True))
+            db.add(ZoneRelayMapping(zone_id=zone.id, relay_id=index + 1, auto_control_enabled=True))
         db.commit()
 
     def reload(self, db: Session) -> None:
@@ -71,13 +72,14 @@ class ZoneService:
                     id=zone.id,
                     name=zone.name,
                     colour=zone.colour,
-                    occupied=previous.get(zone.id, ZoneRuntime(zone.id, zone.name, zone.colour)).occupied,
+                    occupied=previous[zone.id].occupied if zone.id in previous else False,
+                    occupied_since=previous[zone.id].occupied_since if zone.id in previous else None,
                     relay_ids=[mapping.relay_id for mapping in zone.mappings],
                     auto_control_enabled=all(mapping.auto_control_enabled for mapping in zone.mappings),
                 )
                 for zone in zones if zone.enabled
             }
-            self.state.relays = {relay.id: relay.state for relay in relays}
+            self.state.relays = {relay.id: self.state.relays.get(relay.id, relay.state) for relay in relays}
             self.state.relay_names = {relay.id: relay.name for relay in relays}
             self.state.relay_wattages = {relay.id: relay.rated_wattage for relay in relays}
 

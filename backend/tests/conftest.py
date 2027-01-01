@@ -1,12 +1,16 @@
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
-os.environ["DATABASE_URL"] = "sqlite:///./test_visualec.db"
+_test_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+os.environ["DATABASE_URL"] = f"sqlite:///{_test_dir.name}/visualec.db"
+os.environ["ESP32_BASE_URL"] = "http://127.0.0.1:1"
+os.environ["EDGE_DEVICE_TOKEN"] = "test-device-only"
 os.environ["AUTO_START_CAMERA"] = "false"
 
 
@@ -15,5 +19,10 @@ def client():
     from fastapi.testclient import TestClient
     from app.main import app
 
+    from app.database import Base, engine
+    from app.config import get_settings
+    get_settings.cache_clear()
+    Base.metadata.drop_all(engine)
     with TestClient(app) as test_client:
         yield test_client
+    engine.dispose()

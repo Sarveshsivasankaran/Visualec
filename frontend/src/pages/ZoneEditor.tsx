@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Check, MousePointer2, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { apiBase, request } from "../api";
-import { ZoneConfig } from "../types";
+import { Relay, ZoneConfig } from "../types";
 
 const palette = ["#22d3ee", "#34d399", "#f59e0b", "#a78bfa", "#fb7185"];
 const handles = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
@@ -63,7 +63,8 @@ function resizeCoordinates(coordinates: Point[], bounds: Bounds, handle: ResizeH
   }));
 }
 
-export default function ZoneEditor({ cameraConnected }: { cameraConnected: boolean }) {
+export default function ZoneEditor({ cameraConnected, relays }: { cameraConnected: boolean; relays: Relay[] }) {
+  const [error, setError] = useState("");
   const [zones, setZones] = useState<ZoneConfig[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -76,7 +77,7 @@ export default function ZoneEditor({ cameraConnected }: { cameraConnected: boole
         setZones(value);
         setSelected(value[0]?.id ?? null);
       })
-      .catch(() => undefined);
+      .catch(err => setError(String(err)));
   }, []);
 
   const active = useMemo(() => zones.find(zone => zone.id === selected), [zones, selected]);
@@ -137,15 +138,21 @@ export default function ZoneEditor({ cameraConnected }: { cameraConnected: boole
       : item));
   }
 
-  async function save() {
+  async function run(action: () => Promise<void>) {
+    if (saving) return;
+    setError("");
     setSaving(true);
     try {
-      for (const zone of zones) {
-        await request(`/api/zones/${zone.id}`, { method: "PUT", body: JSON.stringify(zone) });
-      }
+      await action();
+    } catch (err) {
+      setError(String(err));
     } finally {
       setSaving(false);
     }
+  }
+
+  async function save() {
+    await request("/api/zones", { method: "PUT", body: JSON.stringify(zones) });
   }
 
   async function reset() {
@@ -155,7 +162,7 @@ export default function ZoneEditor({ cameraConnected }: { cameraConnected: boole
     setSelected(defaults[0]?.id ?? null);
   }
 
-  function add() {
+  async function add() {
     const next = Math.max(0, ...zones.map(zone => zone.id)) + 1;
     const zone: ZoneConfig = {
       id: next,
@@ -167,7 +174,7 @@ export default function ZoneEditor({ cameraConnected }: { cameraConnected: boole
       relay_ids: [],
       auto_control_enabled: true,
     };
-    request<{ id: number }>("/api/zones", { method: "POST", body: JSON.stringify({ ...zone, id: undefined }) })
+    await request<{ id: number }>("/api/zones", { method: "POST", body: JSON.stringify({ ...zone, id: undefined }) })
       .then(saved => {
         zone.id = saved.id;
         setZones(value => [...value, zone]);
@@ -190,15 +197,16 @@ export default function ZoneEditor({ cameraConnected }: { cameraConnected: boole
     <header className="topbar">
       <div><p className="eyebrow">SPATIAL INTELLIGENCE</p><h1>Zone studio</h1></div>
       <div className="top-actions">
-        <button className="button ghost" onClick={reset}><RotateCcw size={17} />Reset</button>
-        <button className="button primary" disabled={saving} onClick={save}><Save size={17} />{saving ? "Saving…" : "Save layout"}</button>
+        <button className="button ghost" disabled={saving} onClick={() => run(reset)}><RotateCcw size={17} />Reset</button>
+        <button className="button primary" disabled={saving || !zones.length} onClick={() => run(save)}><Save size={17} />{saving ? "Saving…" : "Save layout"}</button>
       </div>
     </header>
+    {error && <p role="alert">{error}</p>}
     <div className="editor-layout">
       <section className="editor-canvas panel">
         <div className="panel-heading">
           <div><MousePointer2 size={18} /><div><strong>Move and resize zones</strong><small>Drag inside to move · drag borders or corners to resize</small></div></div>
-          <button className="icon-button" onClick={add} aria-label="Add zone"><Plus /></button>
+          <button className="icon-button" onClick={() => run(add)} disabled={saving || zones.length >= 8} aria-label="Add zone"><Plus /></button>
         </div>
         <div className="canvas-feed" ref={canvasRef}>
           {cameraConnected
@@ -251,10 +259,17 @@ export default function ZoneEditor({ cameraConnected }: { cameraConnected: boole
           <label>Name<input value={active.name} onChange={event => patch({ name: event.target.value })} /></label>
           <label>Geometry<select value={active.zone_type} onChange={event => patch({ zone_type: event.target.value as ZoneConfig["zone_type"] })}><option value="rectangle">Rectangle</option><option value="polygon">Polygon</option></select></label>
           <fieldset><legend>Accent colour</legend><div className="palette">{palette.map(colour => <button key={colour} aria-label={`Use ${colour}`} onClick={() => patch({ colour })} style={{ background: colour }}>{active.colour === colour && <Check />}</button>)}</div></fieldset>
-          <label>Relay IDs<input value={active.relay_ids.join(", ")} onChange={event => patch({ relay_ids: event.target.value.split(",").map(Number).filter(Boolean) })} /></label>
+          <fieldset><legend>Mapped relays</legend>
+            {relays.map(relay => <label className="toggle-row" key={relay.id}>
+              {relay.name}
+              <input type="checkbox" checked={active.relay_ids.includes(relay.id)}
+                onChange={event => patch({ relay_ids: event.target.checked
+                  ? [...active.relay_ids, relay.id] : active.relay_ids.filter(id => id !== relay.id) })} />
+            </label>)}
+          </fieldset>
           <label className="toggle-row"><span><strong>Automatic control</strong><small>Occupancy drives mapped relays</small></span><input type="checkbox" checked={active.auto_control_enabled} onChange={event => patch({ auto_control_enabled: event.target.checked })} /></label>
           <label className="toggle-row"><span><strong>Zone enabled</strong><small>Include in person assignment</small></span><input type="checkbox" checked={active.enabled} onChange={event => patch({ enabled: event.target.checked })} /></label>
-          <button className="danger-text" onClick={remove}><Trash2 size={16} />Delete zone</button>
+          <button className="danger-text" disabled={saving} onClick={() => run(remove)}><Trash2 size={16} />Delete zone</button>
         </div> : <div className="empty-state">Select a zone on the preview to edit its settings.</div>}
       </aside>
     </div>

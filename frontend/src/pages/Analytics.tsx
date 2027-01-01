@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   AreaChart as AreaIcon,
@@ -41,128 +41,45 @@ const PALETTE = ["#22d3ee", "#34d399", "#f59e0b", "#a78bfa", "#fb7185", "#38bdf8
 export default function Analytics({ energy: live }: { energy?: Energy }) {
   const [period, setPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [energy, setEnergy] = useState<Energy | undefined>(live);
-
+  const [result, setResult] = useState<{period: string; data?: Energy; error?: string}>();
   useEffect(() => {
-    request<Energy>(`/api/analytics/summary?period=${period}`)
-      .then(setEnergy)
-      .catch(() => undefined);
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const data = await request<Energy>("/api/analytics/summary?period=" + period, { signal: controller.signal });
+        if (!controller.signal.aborted) setResult({ period, data });
+      } catch (error) {
+        if (!controller.signal.aborted) setResult({ period, error: String(error) });
+      }
+    };
+    void load();
+    const timer = window.setInterval(load, 30000);
+    return () => { controller.abort(); window.clearInterval(timer); };
   }, [period, live?.relay_activations]);
 
-  const baselineKwh = energy?.baseline_energy_kwh || 0.001;
-  const actualKwh = energy?.actual_energy_kwh || 0;
-  const savedKwh = energy?.energy_saved_kwh || 0;
-  const savingsPct = Math.round((savedKwh / baselineKwh) * 100);
-  const costSaved = energy?.cost_saved || 0;
-  const currentWatts = energy?.current_power_watts || 0;
-
-  // 1. Zone Comparison Data (Grouped Bar Chart)
-  const zoneComparisonData = useMemo(() => {
-    if (!energy?.zone_usage || energy.zone_usage.length === 0) {
-      return [
-        { name: "Zone 1 Circuit", actualKwh: 0.12, baselineKwh: 0.45, avoidedKwh: 0.33, minutes: 120 },
-        { name: "Zone 2 Circuit", actualKwh: 0.08, baselineKwh: 0.38, avoidedKwh: 0.30, minutes: 85 },
-        { name: "Zone 3 Circuit", actualKwh: 0.15, baselineKwh: 0.50, avoidedKwh: 0.35, minutes: 140 },
-      ];
-    }
-    const totalActual = energy.zone_usage.reduce((acc, z) => acc + z.energy_kwh, 0) || 1;
-    return energy.zone_usage.map((item) => {
-      const actual = Number(item.energy_kwh.toFixed(4));
-      // Proportional baseline allocation based on zone energy footprint
-      const share = item.energy_kwh / totalActual;
-      const baseline = Number((energy.baseline_energy_kwh * share).toFixed(4));
-      const avoided = Math.max(0, Number((baseline - actual).toFixed(4)));
-      return {
-        name: item.name,
-        actualKwh: actual,
-        baselineKwh: baseline,
-        avoidedKwh: avoided,
-        minutes: Math.round(item.runtime_seconds / 60),
-      };
-    });
-  }, [energy]);
-
-  // 2. Temporal Load Profile Data (Area Chart)
-  const temporalData = useMemo(() => {
-    const basePowerWatts = Math.max(200, Math.round(((energy?.baseline_energy_kwh || 1.2) * 1000) / (period === "daily" ? 24 : period === "weekly" ? 168 : 720)));
-    
-    if (period === "daily") {
-      const hours = ["00:00", "03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00"];
-      const occupancyMultiplier = [0.05, 0.02, 0.12, 0.85, 0.90, 0.78, 0.40, 0.10];
-      return hours.map((hour, idx) => {
-        const adaptiveWatts = Math.round(basePowerWatts * occupancyMultiplier[idx]);
-        return {
-          time: hour,
-          adaptiveWatts,
-          baselineWatts: basePowerWatts,
-          avoidedWatts: Math.max(0, basePowerWatts - adaptiveWatts),
-        };
-      });
-    } else if (period === "weekly") {
-      const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-      const occupancyMultiplier = [0.82, 0.85, 0.88, 0.80, 0.75, 0.20, 0.15];
-      return days.map((day, idx) => {
-        const adaptiveWatts = Math.round(basePowerWatts * occupancyMultiplier[idx]);
-        return {
-          time: day,
-          adaptiveWatts,
-          baselineWatts: basePowerWatts,
-          avoidedWatts: Math.max(0, basePowerWatts - adaptiveWatts),
-        };
-      });
-    } else {
-      const weeks = ["Week 1", "Week 2", "Week 3", "Week 4"];
-      const occupancyMultiplier = [0.72, 0.78, 0.75, 0.70];
-      return weeks.map((week, idx) => {
-        const adaptiveWatts = Math.round(basePowerWatts * occupancyMultiplier[idx]);
-        return {
-          time: week,
-          adaptiveWatts,
-          baselineWatts: basePowerWatts,
-          avoidedWatts: Math.max(0, basePowerWatts - adaptiveWatts),
-        };
-      });
-    }
-  }, [energy, period]);
-
-  // 3. Circuit Distribution Data (Donut / Pie Chart)
-  const circuitDistributionData = useMemo(() => {
-    if (!energy?.zone_usage || energy.zone_usage.length === 0) {
-      return [
-        { name: "Relay 1", value: 45, color: PALETTE[0], minutes: 120 },
-        { name: "Relay 2", value: 30, color: PALETTE[1], minutes: 85 },
-        { name: "Relay 3", value: 25, color: PALETTE[2], minutes: 90 },
-      ];
-    }
-    const hasValues = energy.zone_usage.some((u) => u.energy_kwh > 0);
-    return energy.zone_usage.map((item, idx) => ({
-      name: item.name,
-      value: hasValues ? Number(item.energy_kwh.toFixed(4)) : 1,
-      color: PALETTE[idx % PALETTE.length],
-      minutes: Math.round(item.runtime_seconds / 60),
-    }));
-  }, [energy]);
-
-  // 4. Cumulative Payback Trajectory Data (Composed Bar + Line Chart)
-  const trajectoryData = useMemo(() => {
-    const stepCount = temporalData.length;
-    const stepKwhSaved = savedKwh / Math.max(1, stepCount);
-    let cumCost = 0;
-    let cumKwh = 0;
-
-    return temporalData.map((pt, idx) => {
-      // Small progression variation
-      const weight = (idx + 1) / stepCount;
-      cumCost = Number((costSaved * weight).toFixed(2));
-      cumKwh = Number((savedKwh * weight).toFixed(4));
-      return {
-        time: pt.time,
-        intervalAvoidedKwh: Number(stepKwhSaved.toFixed(4)),
-        cumulativeCostSaved: cumCost,
-        cumulativeKwhSaved: cumKwh,
-      };
-    });
-  }, [temporalData, savedKwh, costSaved]);
+  const energy = result?.period === period ? result.data : undefined;
+  const baselineKwh = energy?.baseline_energy_kwh ?? 0;
+  const actualKwh = energy?.actual_energy_kwh ?? 0;
+  const savedKwh = energy?.energy_saved_kwh ?? 0;
+  const savingsPct = baselineKwh ? Math.round((savedKwh / baselineKwh) * 100) : 0;
+  const costSaved = energy?.cost_saved ?? 0;
+  const currentWatts = live?.current_power_watts ?? energy?.current_power_watts ?? 0;
+  const zoneComparisonData = (energy?.zone_usage ?? []).map(item => ({
+    name: item.name, actualKwh: item.energy_kwh, baselineKwh: item.baseline_kwh,
+    avoidedKwh: Math.max(0, item.baseline_kwh - item.energy_kwh),
+    minutes: Math.round(item.runtime_seconds / 60),
+  }));
+  const temporalData = (energy?.timeline ?? []).map(point => ({
+    time: new Date(point.timestamp).toLocaleString(undefined, period === "daily"
+      ? {hour: "2-digit", minute: "2-digit"} : {day: "numeric", month: "short"}),
+    adaptiveWatts: point.adaptive_watts, baselineWatts: point.baseline_watts,
+    avoidedWatts: point.baseline_watts === null ? null : point.baseline_watts - (point.adaptive_watts ?? 0),
+    intervalAvoidedKwh: point.avoided_kwh, cumulativeCostSaved: point.cumulative_cost_saved,
+  }));
+  const trajectoryData = temporalData;
+  const circuitDistributionData = zoneComparisonData.map((item, idx) => ({
+    name: item.name, value: item.actualKwh, color: PALETTE[idx % PALETTE.length], minutes: item.minutes,
+  }));
 
   return (
     <div className="page analytics-page">
@@ -190,15 +107,18 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
         </div>
       </header>
 
-      {/* KPI Metrics Strip */}
+      {!energy?.has_history ? <div className="empty-state" role="status">
+        {result?.period !== period ? "Loading energy history…" : result.error ?? "No acknowledged relay history for this period."}
+      </div> : <>
+      <p>Estimates use rated power and acknowledged relay states. Each circuit starts at its first recorded state and retains its last state between events.</p>
       <section className="metrics-grid">
         <MetricCard
           label="Adaptive consumption"
           value={`${actualKwh.toFixed(3)} kWh`}
-          detail="Measured across state transitions"
+          detail="Estimated from relay run time"
           icon={<Zap />}
           tone="neutral"
-          badge={<StatusPill tone="good">Measured</StatusPill>}
+          badge={<StatusPill tone="good">Estimated</StatusPill>}
         />
         <MetricCard
           label="All-on baseline"
@@ -272,7 +192,7 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
                 <strong>Temporal Load Profile (Watts)</strong>
                 <small>Adaptive load vs all-on baseline over time</small>
               </div>
-              <StatusPill tone="good">Peak: {currentWatts}W</StatusPill>
+              <StatusPill tone="good">Now: {currentWatts}W</StatusPill>
             </div>
             <div className="chart-wrap">
               <ResponsiveContainer width="100%" height={290}>
@@ -579,7 +499,7 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
         <article className="panel chart-panel full-width-panel">
           <div className="panel-heading">
             <div>
-              <strong>Financial Avoidance & Carbon Abatement Trajectory</strong>
+              <strong>Estimated savings over time</strong>
               <small>Cumulative utility cost saved (₹) and equivalent carbon footprint avoided</small>
             </div>
             <StatusPill tone="good">₹{costSaved.toFixed(2)} Net Utility Reduction</StatusPill>
@@ -637,7 +557,7 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
           <Leaf size={22} className="good-color" />
           <div>
             <strong>{(savedKwh * 0.82).toFixed(2)} kg CO₂e</strong>
-            <small>Carbon emissions avoided</small>
+            <small>Estimated at 0.82 kg CO₂e/kWh</small>
           </div>
         </div>
         <div className="summary-banner-item">
@@ -655,6 +575,7 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
           </div>
         </div>
       </section>
+      </>}
     </div>
   );
 }

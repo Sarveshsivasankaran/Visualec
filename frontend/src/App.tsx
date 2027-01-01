@@ -21,12 +21,12 @@ export default function App() {
     <aside className="sidebar">
       <div className="brand"><span><Zap size={21} fill="currentColor" /></span><div><strong>visualec</strong><small>adaptive grid</small></div></div>
       <nav aria-label="Primary navigation">{pages.map(item => <button key={item.id} className={page===item.id?"active":""} onClick={()=>setPage(item.id)}><item.icon size={19}/><span>{item.label}</span></button>)}</nav>
-      <div className="sidebar-foot"><Activity size={17}/><div><strong>{connected?"Live telemetry":"Reconnecting"}</strong><span>{connected?"WebSocket secure":"Backend unavailable"}</span></div></div>
+      <div className="sidebar-foot"><Activity size={17}/><div><strong>{connected?"Live telemetry":"Reconnecting"}</strong><span>{connected?"WebSocket connected":"Backend unavailable"}</span></div></div>
     </aside>
     <main>
       {page === "dashboard" && <Dashboard state={state} connected={connected}/>} 
       <Suspense fallback={<div className="page"><div className="empty-state">Loading workspace…</div></div>}>
-        {page === "zones" ? <ZoneEditor cameraConnected={state.camera.connected} /> : null}
+        {page === "zones" ? <ZoneEditor cameraConnected={connected && state.camera.connected} relays={state.relays} /> : null}
         {page === "analytics" ? <Analytics energy={state.energy}/> : null}
         {page === "logs" ? <Logs events={state.events ?? []}/> : null}
         {page === "settings" ? <Settings state={state}/> : null}

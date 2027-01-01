@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -35,6 +36,7 @@ class EdgeInferenceService:
         self._pending_frame: PendingFrame | None = None
         self._latest_result: list[dict[str, Any]] | None = None
         self._last_send_at = 0.0
+        self.last_result_at: float | None = None
         self._previous_motion_gray: np.ndarray | None = None
         self._pending_commands: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._last_occupancy: dict[int, bool] = {}
@@ -44,12 +46,26 @@ class EdgeInferenceService:
     def connected(self) -> bool:
         return self.websocket is not None
 
+    @property
+    def ready(self) -> bool:
+        return self.connected and self.state.detection.model_loaded
+
+    def discard_frames(self) -> None:
+        self._pending_frame = self._latest_result = self.last_result_at = None
+        self._previous_motion_gray = None
+        self._last_send_at = self._last_occupancy_send = 0.0
+        self._last_occupancy.clear()
+
     async def connect(self, websocket: WebSocket) -> None:
-        if self.websocket is not None:
-            await self.websocket.close(code=1012, reason="superseded by a new edge connection")
+        previous = self.websocket
+        if previous is not None:
+            await self.disconnect(previous)
         self.websocket = websocket
-        self.state.esp32_connected = True
-        self.state.edge.connected = True
+        if previous is not None:
+            try:
+                await previous.close(code=1012, reason="superseded by a new edge connection")
+            except (OSError, RuntimeError):
+                pass
         self.state.edge.last_seen_at = time.time()
         self.state.record_event("edge", "ESP32-S3 edge channel connected", source="ESP-DL", status="online")
 
@@ -57,7 +73,9 @@ class EdgeInferenceService:
         if websocket is not None and websocket is not self.websocket:
             return
         self.websocket = None
-        self._pending_frame = None
+        self.discard_frames()
+        self.state.detection.fps = self.state.edge.round_trip_ms = 0.0
+        self.state.edge.inference_ms = self.state.detection.inference_ms = 0.0
         self.state.esp32_connected = False
         self.state.edge.connected = False
         self.state.edge.inference_fps = 0.0
@@ -74,6 +92,8 @@ class EdgeInferenceService:
         if websocket is None:
             raise ConnectionError("edge device is not connected")
         async with self._send_lock:
+            if websocket is not self.websocket:
+                raise ConnectionError("edge session replaced")
             await websocket.send_json(payload)
 
     async def send_binary(self, payload: bytes) -> None:
@@ -81,6 +101,8 @@ class EdgeInferenceService:
         if websocket is None:
             raise ConnectionError("edge device is not connected")
         async with self._send_lock:
+            if websocket is not self.websocket:
+                raise ConnectionError("edge session replaced")
             await websocket.send_bytes(payload)
 
     def motion_score(self, frame: np.ndarray) -> float:
@@ -101,8 +123,7 @@ class EdgeInferenceService:
         return 1.0 / self.settings.edge_low_motion_fps
 
     async def maybe_send_frame(self, frame: np.ndarray, motion_score: float, *, force: bool = False) -> bool:
-        if not self.connected:
-            self.state.detection.error = "Waiting for ESP32-S3 edge inference"
+        if not self.ready or not self.state.detection.running or self.state.emergency:
             return False
         now = time.monotonic()
         if self._pending_frame is not None:
@@ -110,6 +131,7 @@ class EdgeInferenceService:
                 self.state.edge.dropped_keyframes += 1
                 return False
             self.state.edge.timed_out_frames += 1
+            self.state.detection.error = "Edge inference timed out"
             self._pending_frame = None
         cadence = self._cadence_seconds(motion_score, force)
         if now - self._last_send_at < cadence and now - self._last_send_at < self.settings.edge_mandatory_refresh_seconds:
@@ -121,7 +143,7 @@ class EdgeInferenceService:
             model_width=self.state.edge.model_input_width,
             model_height=self.state.edge.model_input_height,
         )
-        self._frame_sequence += 1
+        self._frame_sequence = self._frame_sequence % 0xFFFFFFFF + 1
         packet = pack_frame(
             self._frame_sequence,
             payload,
@@ -132,11 +154,13 @@ class EdgeInferenceService:
         sent_at = time.monotonic()
         pending = PendingFrame(self._frame_sequence, sent_at, transform)
         self._pending_frame = pending
+        session = self.websocket
         try:
             await self.send_binary(packet)
         except Exception:
-            self._pending_frame = None
-            await self.disconnect()
+            await self.disconnect(session)
+            return False
+        if self.websocket is not session:
             return False
         self._last_send_at = sent_at
         self.state.edge.last_frame_id = pending.frame_id
@@ -150,6 +174,7 @@ class EdgeInferenceService:
     async def send_occupancy(self, counts: dict[int, int]) -> None:
         if not self.connected:
             return
+        session = self.websocket
         occupancy = {zone_id: count > 0 for zone_id, count in counts.items()}
         now = time.monotonic()
         changed = occupancy != self._last_occupancy
@@ -166,7 +191,9 @@ class EdgeInferenceService:
                 ],
             })
         except Exception:
-            await self.disconnect()
+            await self.disconnect(session)
+            return
+        if self.websocket is not session:
             return
         self._last_occupancy = occupancy
         self._last_occupancy_send = now
@@ -186,6 +213,7 @@ class EdgeInferenceService:
         })
 
     def bump_configuration_revision(self) -> int:
+        self._last_occupancy_send = 0.0
         self.state.edge.configuration_revision += 1
         return self.state.edge.configuration_revision
 
@@ -203,6 +231,10 @@ class EdgeInferenceService:
             zones = list(db.scalars(select(Zone).options(selectinload(Zone.mappings)).order_by(Zone.id)).all())
             relays = list(db.scalars(select(Relay).order_by(Relay.id)).all())
             zone_payload = [ZoneService.serialize(zone) for zone in zones]
+            # Suppress automatic decisions on the device without changing saved mappings.
+            if self.state.mode == "manual" and not self.state.emergency:
+                for zone in zone_payload:
+                    zone["auto_control_enabled"] = False
             relay_payload = [
                 {
                     "id": relay.id,
@@ -213,19 +245,16 @@ class EdgeInferenceService:
             ]
         await self.send_config(zone_payload, relay_payload, self.state.edge.configuration_revision)
 
-    def schedule_current_config(self) -> None:
-        if not self.connected:
-            return
-        try:
-            asyncio.get_running_loop().create_task(self._safe_send_current_config())
-        except RuntimeError:
-            return
-
-    async def _safe_send_current_config(self) -> None:
+    async def sync_current_config(self) -> bool:
+        if not self.ready:
+            return False
+        session = self.websocket
         try:
             await self.send_current_config()
-        except Exception:
-            await self.disconnect()
+        except (ConnectionError, RuntimeError, OSError):
+            await self.disconnect(session)
+            return False
+        return self.websocket is session
 
     async def command(self, payload: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
         command_id = str(payload["command_id"])
@@ -233,8 +262,15 @@ class EdgeInferenceService:
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending_commands[command_id] = future
         try:
-            await self.send_json(payload)
-            return await asyncio.wait_for(future, timeout=timeout or self.settings.esp32_timeout_seconds)
+            async with asyncio.timeout(timeout or self.settings.esp32_timeout_seconds):
+                try:
+                    await self.send_json(payload)
+                except (RuntimeError, OSError) as exc:
+                    raise ConnectionError("edge send failed") from exc
+                response = await future
+                if response.get("success") is not True or response.get("relay_id") != payload.get("relay_id"):
+                    raise ConnectionError("edge did not confirm command")
+                return response
         finally:
             self._pending_commands.pop(command_id, None)
 
@@ -248,6 +284,15 @@ class EdgeInferenceService:
         if not isinstance(message, dict) or not isinstance(message.get("type"), str):
             self.state.edge.protocol_errors += 1
             return
+        if not self.ready and message["type"] != "hello":
+            self.state.edge.protocol_errors += 1
+            return
+        try:
+            await self._dispatch(message)
+        except (TypeError, ValueError, OverflowError):
+            self.state.edge.protocol_errors += 1
+
+    async def _dispatch(self, message: dict[str, Any]) -> None:
         self.state.edge.last_seen_at = time.time()
         message_type = message["type"]
         if message_type == "hello":
@@ -284,6 +329,8 @@ class EdgeInferenceService:
             rejection = "ESP32 model SHA-256 does not match EDGE_EXPECTED_MODEL_SHA256"
         if rejection:
             self.state.detection.model_loaded = False
+            self.state.emergency = True
+            self.state.mode = "manual"
             self.state.detection.running = False
             self.state.detection.error = rejection
             self.state.alert("critical", rejection)
@@ -304,14 +351,28 @@ class EdgeInferenceService:
         self.state.edge.model_sha256 = model_sha256
         self.state.edge.model_input_width = max(1, int(message.get("model_input_width", input_width)))
         self.state.edge.model_input_height = max(1, int(message.get("model_input_height", input_height)))
-        self.state.edge.configuration_revision = int(message.get("configuration_revision", 0))
-        self.state.detection.running = True
-        self.state.detection.model_loaded = True
+        self.state.edge.configuration_revision = max(
+            self.state.edge.configuration_revision, int(message.get("configuration_revision", 0))
+        )
+        outputs = message.get("relay_states", [])
+        if isinstance(outputs, list):
+            for output in outputs:
+                if isinstance(output, dict) and output.get("relay_id") in self.state.relays:
+                    self._handle_relay_event({**output, "reason": "reconnect"}, snapshot=True)
+        if message.get("emergency") is True:
+            self.state.emergency = True
+            self.state.mode = "manual"
+            self.state.detection.running = False
+        if self.state.emergency:
+            self.state.manual_overrides.clear()
+            await self.send_json({"type": "emergency", "active": True, "command_id": f"restore-{time.time_ns()}"})
         self.state.detection.model_name = self.state.edge.model_version
         self.state.detection.provider = "ESP-DL INT8"
         self.state.detection.error = None
         await self.send_json({"type": "hello_ack", "protocol": 1, "server_time_us": time.time_ns() // 1_000})
         await self.send_current_config()
+        self.state.esp32_connected = self.state.edge.connected = True
+        self.state.detection.model_loaded = True
 
     def _handle_inference_result(self, message: dict[str, Any]) -> None:
         frame_id = int(message.get("frame_id", -1))
@@ -319,22 +380,35 @@ class EdgeInferenceService:
         if pending is None or pending.frame_id != frame_id:
             self.state.edge.late_results += 1
             return
+        if time.monotonic() - pending.sent_at > self.settings.edge_inference_timeout_seconds:
+            self._pending_frame = None
+            self.state.edge.late_results += 1
+            self.state.detection.error = "Edge inference timed out"
+            return
+        inference_ms = float(message.get("inference_ms", 0.0))
+        items = message.get("detections")
+        if not isinstance(items, list) or not math.isfinite(inference_ms) or inference_ms < 0:
+            raise ValueError("invalid inference result")
         detections: list[dict[str, Any]] = []
-        for item in message.get("detections", []):
+        for item in items:
             if not isinstance(item, dict) or not isinstance(item.get("bbox"), list) or len(item["bbox"]) != 4:
-                continue
-            bbox = restore_bbox([float(value) for value in item["bbox"]], pending.transform)
+                raise ValueError("invalid detection")
+            coords = [float(value) for value in item["bbox"]]
+            confidence = float(item.get("confidence", -1))
+            if not all(map(math.isfinite, coords)) or not 0 <= confidence <= 1:
+                raise ValueError("invalid detection values")
+            bbox = restore_bbox(coords, pending.transform)
             if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
                 continue
             detections.append({
                 "bbox": bbox,
-                "confidence": round(float(item.get("confidence", 0.0)), 3),
+                "confidence": round(confidence, 3),
                 "tracking_id": None,
             })
         round_trip_ms = (time.monotonic() - pending.sent_at) * 1000
         self._pending_frame = None
         self._latest_result = detections
-        inference_ms = float(message.get("inference_ms", 0.0))
+        self.last_result_at = time.monotonic()
         self.state.edge.inference_ms = round(inference_ms, 1)
         self.state.edge.round_trip_ms = round(round_trip_ms, 1)
         self.state.edge.inference_fps = round(1000 / inference_ms, 1) if inference_ms > 0 else 0.0
@@ -347,21 +421,20 @@ class EdgeInferenceService:
         self.state.edge.free_heap_bytes = int(message.get("free_heap_bytes", 0))
         self.state.edge.free_psram_bytes = int(message.get("free_psram_bytes", 0))
         self.state.edge.wifi_rssi = int(message.get("wifi_rssi", 0))
-        self.state.edge.configuration_revision = int(message.get("configuration_revision", self.state.edge.configuration_revision))
 
     def _handle_ack(self, message: dict[str, Any]) -> None:
         command_id = str(message.get("command_id", ""))
-        relay_id = message.get("relay_id")
-        effective_state = message.get("effective_state", message.get("state"))
-        if isinstance(relay_id, int) and effective_state in ("on", "off"):
-            with self.state.lock:
-                self.state.relays[relay_id] = effective_state == "on"
-            self.state.edge.last_acknowledgement = command_id
         future = self._pending_commands.get(command_id)
         if future is not None and not future.done():
+            self.state.edge.last_acknowledgement = command_id
             future.set_result(message)
 
     def _handle_occupancy_state(self, message: dict[str, Any]) -> None:
+        if message.get("configuration_revision", self.state.edge.configuration_revision) != self.state.edge.configuration_revision:
+            return
+        from ..database import SessionLocal
+        from ..models import OccupancyEvent
+        changes = []
         for item in message.get("zones", []):
             if not isinstance(item, dict):
                 continue
@@ -377,6 +450,7 @@ class EdgeInferenceService:
             elif previous and not occupied:
                 zone.occupied_since = None
             if previous != occupied:
+                changes.append(OccupancyEvent(zone_id=zone_id, previous_state=previous, new_state=occupied))
                 self.state.record_event(
                     "occupancy",
                     f"{zone.name} became {'occupied' if occupied else 'vacant'}",
@@ -385,14 +459,33 @@ class EdgeInferenceService:
                     zone_id=zone_id,
                 )
 
-    def _handle_relay_event(self, message: dict[str, Any]) -> None:
+        if changes:
+            with SessionLocal.begin() as db:
+                db.add_all(changes)
+
+    def _handle_relay_event(self, message: dict[str, Any], *, snapshot: bool = False) -> None:
+        from ..database import SessionLocal
+        from ..models import Relay, RelayEvent
         relay_id = message.get("relay_id")
         effective_state = message.get("effective_state")
-        if not isinstance(relay_id, int) or effective_state not in ("on", "off"):
+        if type(relay_id) is not int or effective_state not in ("on", "off"):
             self.state.edge.protocol_errors += 1
             return
+        desired = effective_state == "on"
+        with SessionLocal.begin() as db:
+            relay = db.get(Relay, relay_id)
+            if relay is None:
+                self.state.edge.protocol_errors += 1
+                return
+            if snapshot or relay.state != desired:
+                db.add(RelayEvent(relay_id=relay_id, previous_state=desired if snapshot else relay.state,
+                                  new_state=desired, source="edge_snapshot" if snapshot else "edge",
+                                  acknowledged=True))
+                relay.state = desired
         with self.state.lock:
-            self.state.relays[relay_id] = effective_state == "on"
+            self.state.relays[relay_id] = desired
+        if snapshot:
+            return
         self.state.record_event(
             "relay",
             f"Relay {relay_id} turned {effective_state}",

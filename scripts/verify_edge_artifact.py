@@ -3,7 +3,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ml"))
+from release_checks import validate_quality
 
 
 def digest(path: Path) -> str:
@@ -21,11 +26,19 @@ def main() -> None:
     args = parser.parse_args()
     metadata_path = args.artifact_dir / "metadata.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if (metadata.get("target") != "esp32s3" or metadata.get("classes") != ["person"]
+            or metadata.get("quantization") != "ESP-PPQ INT8 PTQ" or metadata.get("schema") != 1):
+        raise SystemExit("Unexpected model target, classes, quantization or schema")
     if metadata.get("synthetic_data") is not False:
         raise SystemExit("Artifact provenance does not explicitly prohibit synthetic data")
     if metadata.get("input") != {"width": 288, "height": 160, "pixel_format": "RGB565LE"}:
         raise SystemExit("Artifact input contract does not match the firmware protocol")
-    source_manifest_path = args.artifact_dir / metadata.get("training_source_manifest", "")
+    if not re.fullmatch(r"[A-Za-z0-9_.+-]{1,96}", metadata.get("artifact_version", "")):
+        raise SystemExit("Invalid artifact version")
+    required = {"visualec_pico.espdl", "visualec_pico.onnx", "quality.json", "training_source_manifest.json"}
+    if metadata.get("training_source_manifest") != "training_source_manifest.json" or set(metadata.get("files", {})) != required:
+        raise SystemExit("Missing or unexpected release files")
+    source_manifest_path = args.artifact_dir / "training_source_manifest.json"
     if not source_manifest_path.is_file():
         raise SystemExit("Release does not include its training-source manifest")
     source_manifest = json.loads(source_manifest_path.read_text(encoding="utf-8"))
@@ -33,12 +46,20 @@ def main() -> None:
         raise SystemExit("Training-source manifest is not a verified physical C270 dataset")
     for name, expected in metadata["files"].items():
         path = args.artifact_dir / name
-        if not path.exists() or path.stat().st_size != expected["bytes"] or digest(path) != expected["sha256"]:
+        if path.resolve().parent != args.artifact_dir.resolve() or not path.is_file():
+            raise SystemExit(f"Invalid release file: {name}")
+        if not path.stat().st_size or path.stat().st_size != expected["bytes"] or digest(path) != expected["sha256"]:
             raise SystemExit(f"Artifact verification failed for {name}")
-    quality = metadata["quality"]
-    if quality["student_teacher_recall_ratio"] < 0.90 or quality["int8_teacher_recall_ratio"] < 0.90 or quality["int8_map50_drop_points"] > 3.0:
-        raise SystemExit("Artifact quality gates are not satisfied")
-    if args.require_hardware and (not metadata.get("hardware_validated") or quality.get("esp_teacher_recall_ratio", 0) < 0.90):
+    if (args.artifact_dir / "visualec_pico.espdl").stat().st_size > 1_000_000:
+        raise SystemExit("ESP-DL artifact exceeds the 1 MB deployment budget")
+    quality = json.loads((args.artifact_dir / "quality.json").read_text(encoding="utf-8"))
+    if metadata.get("quality") != quality:
+        raise SystemExit("Metadata quality differs from the packaged evaluation")
+    try:
+        validated = validate_quality(quality, args.require_hardware)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.require_hardware and (metadata.get("hardware_validated") is not True or not validated):
         raise SystemExit("Release deployment requires recorded physical ESP recall >=90%")
     print(f"Verified {len(metadata['files'])} files; model SHA-256 {metadata['files']['visualec_pico.espdl']['sha256']}")
 

@@ -69,7 +69,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`; OpenAPI is at `http://localhost:8000/docs`. The edge device connects to `ws://<laptop-ip>:8000/ws/edge?token=<token>`.
+Open `http://localhost:5173`; OpenAPI is at `http://localhost:8000/docs`. The edge device connects to `ws://<laptop-ip>:8000/ws/edge` and supplies the matching `X-Device-Token` header. For Docker Compose, set `EDGE_DEVICE_TOKEN` in the shell before startup. Use a trusted network for the dashboard and control API.
 
 ## Build and flash the ESP32-S3 firmware
 
@@ -108,7 +108,7 @@ idf.py -p COM11 flash monitor
 - **First-Boot Web Portal**: The ESP32-S3 hosts a setup portal. With no saved Wi-Fi network, it starts in setup-only mode:
   - **Hotspot SSID**: `Visualec-Setup` (Open network, no password required)
   - **Portal Web Interface**: `http://192.168.4.1/`
-  - Enter `<your-2.4-GHz-SSID>`, its password (leave blank only for an open network), and the Backend WebSocket URL (`ws://<laptop-ip>:8000/ws/edge`). Credentials are saved to NVS and persist across reboots.
+  - Enter `<your-2.4-GHz-SSID>`, its password (leave blank only for an open network), and the Backend WebSocket URL (`ws://<laptop-ip>:8000/ws/edge`). Enter the shared device token. Credentials are saved to NVS and persist across reboots.
 - **No default router credentials.** Save your settings and let the device reboot. Previously provisioned devices keep their settings; re-enter the password after rotating it. The setup hotspot is open, so provision only in a controlled environment. Build a fresh firmware image from source rather than flashing an older build.
 
 ## Train and deploy the edge model

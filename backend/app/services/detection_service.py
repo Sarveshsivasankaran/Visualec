@@ -1,6 +1,7 @@
 from typing import Any
 
 import cv2
+import numpy as np
 
 from ..config import Settings
 from .state import RuntimeState

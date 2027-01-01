@@ -1,8 +1,19 @@
-const API = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
-export const apiBase = API;
+const fallback = new URL(window.location.origin);
+fallback.port = "8000";
+export const apiBase = (import.meta.env.VITE_API_BASE_URL || fallback.origin).replace(/\/$/, "");
+const ws = new URL(apiBase, window.location.origin);
+ws.protocol = ws.protocol === "https:" ? "wss:" : "ws:";
+ws.pathname = ws.pathname.replace(/\/$/, "") + "/ws";
+export const socketUrl = import.meta.env.VITE_WS_URL || ws.href;
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}${path}`, {headers:{"Content-Type":"application/json", ...init?.headers}, ...init});
-  if (!response.ok) throw new Error((await response.json().catch(()=>null))?.detail || `Request failed (${response.status})`);
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(apiBase + path, { ...init, headers });
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null))?.detail;
+    const message = Array.isArray(detail) ? detail.map(item => item.msg).join(", ") : detail;
+    throw new Error(message || "Request failed (" + response.status + ")");
+  }
   return response.status === 204 ? (undefined as T) : response.json();
 }

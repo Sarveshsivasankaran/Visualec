@@ -3,6 +3,8 @@ services:
     build: ./backend
     ports: ["8000:8000"]
     environment:
+      EDGE_DEVICE_TOKEN: ${EDGE_DEVICE_TOKEN:?Set EDGE_DEVICE_TOKEN before starting Visualec}
+      EDGE_EXPECTED_MODEL_SHA256: ${EDGE_EXPECTED_MODEL_SHA256:-}
       DATABASE_URL: sqlite:////data/visualec.db
       ESP32_BASE_URL: ${ESP32_BASE_URL:-http://visualec-esp32-s3.local}
     volumes: ["visualec_data:/data"]

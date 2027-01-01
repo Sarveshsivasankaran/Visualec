@@ -11,9 +11,11 @@ type SettingsData = {
 
 export default function Settings({ state }: { state: SystemState }) {
   const [data, setData] = useState<SettingsData>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  useEffect(() => { request<SettingsData>("/api/settings").then(setData); }, []);
-  if (!data) return <div className="page"><div className="empty-state">Loading system settings…</div></div>;
+  useEffect(() => { request<SettingsData>("/api/settings").then(setData).catch(err => setError(String(err))); }, []);
+  if (!data) return <div className="page"><div className="empty-state">{error || "Loading system settings."}</div></div>;
 
   function patch(values: Partial<SettingsData>) {
     setData(current => ({ ...current!, ...values }));
@@ -22,23 +24,33 @@ export default function Settings({ state }: { state: SystemState }) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    await request("/api/detection/settings", {
-      method: "PUT",
-      body: JSON.stringify({ confidence: data!.detection_confidence, inference_interval_ms: data!.inference_interval_ms }),
-    });
-    await request("/api/camera/select", {
-      method: "POST",
-      body: JSON.stringify({ index: data!.camera_index, width: data!.camera_width, height: data!.camera_height }),
-    });
-    await request("/api/settings", { method: "PUT", body: JSON.stringify(data) });
-    setSaved(true);
+    setError("");
+    setSaving(true);
+    setSaved(false);
+    try {
+      await request("/api/detection/settings", {
+        method: "PUT",
+        body: JSON.stringify({ confidence: data!.detection_confidence, inference_interval_ms: data!.inference_interval_ms }),
+      });
+      await request("/api/camera/select", {
+        method: "POST",
+        body: JSON.stringify({ index: data!.camera_index, width: data!.camera_width, height: data!.camera_height }),
+      });
+      await request("/api/settings", { method: "PUT", body: JSON.stringify(data) });
+      setSaved(true);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSaving(false);
+    }
   }
 
   return <form className="page" onSubmit={submit}>
     <header className="topbar">
       <div><p className="eyebrow">SYSTEM / CONFIGURATION</p><h1>Settings</h1></div>
-      <button className="button primary"><Save size={17} />{saved ? "Saved" : "Save changes"}</button>
+      <button className="button primary" disabled={saving}><Save size={17} />{saved ? "Saved" : "Save changes"}</button>
     </header>
+    {error && <p role="alert">{error}</p>}
     <div className="settings-grid">
       <section className="settings-section panel">
         <div className="settings-title"><Camera /><div><h2>Camera source</h2><p>Physical Logitech C270 capture</p></div></div>
@@ -53,8 +65,8 @@ export default function Settings({ state }: { state: SystemState }) {
       </section>
       <section className="settings-section panel">
         <div className="settings-title"><ShieldCheck /><div><h2>Occupancy guards</h2><p>Executed once on the ESP32-S3</p></div></div>
-        <label>Activation delay (s)<input type="number" min="0" value={data.activation_delay_seconds} onChange={event => patch({ activation_delay_seconds: +event.target.value })} /></label>
-        <label>Deactivation delay (s)<input type="number" min="0" value={data.deactivation_delay_seconds} onChange={event => patch({ deactivation_delay_seconds: +event.target.value })} /></label>
+        <label>Activation delay (s)<input type="number" min="0" max="120" step="any" value={data.activation_delay_seconds} onChange={event => patch({ activation_delay_seconds: +event.target.value })} /></label>
+        <label>Deactivation delay (s)<input type="number" min="0" max="600" step="any" value={data.deactivation_delay_seconds} onChange={event => patch({ deactivation_delay_seconds: +event.target.value })} /></label>
       </section>
       <section className="settings-section panel">
         <div className="settings-title"><Server /><div><h2>Hardware gateway</h2><p>Authenticated WebSocket edge channel · HTTP rollback</p></div></div>

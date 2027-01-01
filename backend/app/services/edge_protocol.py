@@ -115,7 +115,7 @@ def unpack_frame(packet: bytes) -> tuple[FrameHeader, bytes]:
     if len(packet) < FRAME_HEADER.size:
         raise ValueError("frame packet is shorter than its header")
     magic, version, pixel_format, flags, frame_id, timestamp, width, height, crc = FRAME_HEADER.unpack_from(packet)
-    if magic != FRAME_MAGIC or version != FRAME_VERSION:
+    if magic != FRAME_MAGIC or version != FRAME_VERSION or pixel_format != PIXEL_FORMAT_RGB565_LE:
         raise ValueError("unsupported edge frame protocol")
     payload = packet[FRAME_HEADER.size:]
     if len(payload) != width * height * 2:

@@ -55,6 +55,10 @@ bool RelayController::configure_zone(int zone_id, uint32_t relay_mask, bool enab
     }
     xSemaphoreTake(mutex_, portMAX_DELAY);
     Zone &zone = zones_[zone_id - 1];
+    if (!enabled || !zone.enabled || zone.relay_mask != relay_mask) {
+        zone.raw = zone.stable = false;
+        zone.raw_changed_at_us = 0;
+    }
     zone.configured = true;
     zone.enabled = enabled;
     zone.relay_mask = relay_mask;
@@ -67,24 +71,31 @@ void RelayController::update_zone(int zone_id, bool occupied, int64_t now_us)
     if (zone_id < 1 || zone_id > kMaxZones) return;
     xSemaphoreTake(mutex_, portMAX_DELAY);
     Zone &zone = zones_[zone_id - 1];
-    if (zone.configured && zone.raw != occupied) {
+    if (zone.configured && zone.enabled && zone.raw != occupied) {
         zone.raw = occupied;
         zone.raw_changed_at_us = now_us;
     }
     last_heartbeat_us_ = now_us;
+    disconnected_at_us_ = 0;
     xSemaphoreGive(mutex_);
 }
 
-void RelayController::manual_override(int relay_id, bool state, float duration_seconds, int64_t now_us)
+bool RelayController::manual_override(int relay_id, bool state, float duration_seconds, int64_t now_us)
 {
-    if (relay_id < 1 || relay_id > kMaxRelays) return;
+    if (relay_id < 1 || relay_id > kMaxRelays) return false;
     xSemaphoreTake(mutex_, portMAX_DELAY);
     Relay &relay = relays_[relay_id - 1];
+    // A refused ON must never be replayed when the stop or watchdog clears.
+    if (!relay.configured || emergency_ || (state && !fresh_locked(now_us))) {
+        xSemaphoreGive(mutex_);
+        return false;
+    }
     relay.override_active = true;
     relay.override_state = state;
     relay.override_until_us = now_us + static_cast<int64_t>(std::max(0.0f, duration_seconds) * 1'000'000.0f);
     xSemaphoreGive(mutex_);
     tick(now_us);
+    return true;
 }
 
 void RelayController::cancel_override(int relay_id)
@@ -99,18 +110,23 @@ void RelayController::set_emergency(bool active)
 {
     xSemaphoreTake(mutex_, portMAX_DELAY);
     emergency_ = active;
+    if (active) {
+        for (Relay &relay : relays_) relay.override_active = false;
+        for (Zone &zone : zones_) zone.raw = zone.stable = false;
+    }
     xSemaphoreGive(mutex_);
 }
 
 void RelayController::set_link_connected(bool connected, int64_t now_us)
 {
     xSemaphoreTake(mutex_, portMAX_DELAY);
-    if (link_connected_ && !connected) {
+    if (link_connected_ && !connected && !disconnected_at_us_) {
         disconnected_at_us_ = now_us;
     }
     link_connected_ = connected;
-    if (connected) {
-        disconnected_at_us_ = 0;
+    // Keep the loss deadline until a fresh occupancy packet arrives.
+    if (!connected) {
+        for (Zone &zone : zones_) zone.raw = zone.stable = false;
     }
     xSemaphoreGive(mutex_);
 }
@@ -119,16 +135,21 @@ void RelayController::note_occupancy_heartbeat(int64_t now_us)
 {
     xSemaphoreTake(mutex_, portMAX_DELAY);
     last_heartbeat_us_ = now_us;
+    disconnected_at_us_ = 0;
     xSemaphoreGive(mutex_);
+}
+
+bool RelayController::fresh_locked(int64_t now_us) const
+{
+    return link_connected_ && !disconnected_at_us_ && last_heartbeat_us_ > 0 &&
+           now_us - last_heartbeat_us_ <= 1'000'000 && !stale_locked(now_us);
 }
 
 bool RelayController::stale_locked(int64_t now_us) const
 {
     const int64_t timeout_us = static_cast<int64_t>(stale_timeout_seconds_ * 1'000'000.0f);
-    if (!link_connected_) {
-        return disconnected_at_us_ > 0 && now_us - disconnected_at_us_ >= timeout_us;
-    }
-    return last_heartbeat_us_ > 0 && now_us - last_heartbeat_us_ >= timeout_us;
+    return (disconnected_at_us_ > 0 && now_us - disconnected_at_us_ >= timeout_us) ||
+           (last_heartbeat_us_ > 0 && now_us - last_heartbeat_us_ >= timeout_us);
 }
 
 void RelayController::write_relay_locked(int index, bool state, const char *reason)
@@ -143,7 +164,11 @@ void RelayController::write_relay_locked(int index, bool state, const char *reas
 void RelayController::tick(int64_t now_us)
 {
     xSemaphoreTake(mutex_, portMAX_DELAY);
+    const bool stale = stale_locked(now_us);
+    const bool fresh = fresh_locked(now_us);
     for (Zone &zone : zones_) {
+        if (stale || emergency_) zone.raw = zone.stable = false;
+        if (!fresh && zone.raw) continue;
         if (!zone.configured || !zone.enabled || zone.raw == zone.stable) continue;
         const float delay = zone.raw ? activation_seconds_ : deactivation_seconds_;
         if (now_us - zone.raw_changed_at_us >= static_cast<int64_t>(delay * 1'000'000.0f)) {
@@ -159,11 +184,10 @@ void RelayController::tick(int64_t now_us)
         }
     }
 
-    const bool stale = stale_locked(now_us);
     for (int index = 0; index < kMaxRelays; ++index) {
         Relay &relay = relays_[index];
         if (!relay.configured) continue;
-        if (relay.override_active && now_us >= relay.override_until_us) {
+        if (stale || emergency_ || now_us >= relay.override_until_us) {
             relay.override_active = false;
         }
         bool desired = relay.output;
@@ -174,7 +198,7 @@ void RelayController::tick(int64_t now_us)
         } else if (stale) {
             desired = false;
             reason = "stale_safe_off";
-        } else if (!link_connected_ || last_heartbeat_us_ == 0) {
+        } else if (!fresh && !(relay.override_active && !relay.override_state)) {
             desired = relay.output;
             reason = "link_freeze";
         } else if (relay.override_active) {

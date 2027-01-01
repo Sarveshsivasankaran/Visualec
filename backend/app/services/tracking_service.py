@@ -40,6 +40,11 @@ class TrackingService:
         self._previous_gray: np.ndarray | None = None
         self.uncertain = True
 
+    def clear(self) -> None:
+        self._tracks.clear()
+        self._previous_gray = None
+        self.uncertain = True
+
     def _expire(self, timestamp: float) -> None:
         self._tracks = {
             track_id: track
@@ -71,6 +76,9 @@ class TrackingService:
     ) -> list[dict[str, Any]]:
         timestamp = time.monotonic() if now is None else now
         self._expire(timestamp)
+        if not detections:
+            self.clear()
+            return []
         available = set(self._tracks)
         gray = self._gray(frame) if frame is not None else None
         for detection in detections:
@@ -78,6 +86,8 @@ class TrackingService:
             supplied_id = detection.get("tracking_id")
             if supplied_id is not None:
                 track_id = int(supplied_id)
+                self._next_id = max(self._next_id, track_id + 1)
+                available.discard(track_id)
             else:
                 matches = [(iou(bbox, self._tracks[item].bbox), item) for item in available]
                 score, track_id = max(matches, default=(0.0, -1))
@@ -105,6 +115,8 @@ class TrackingService:
                 velocity_y=velocity_y,
                 points=self._seed_points(gray, bbox) if gray is not None else None,
             )
+        for unmatched in available:
+            del self._tracks[unmatched]
         if gray is not None:
             self._previous_gray = gray
         self.uncertain = not detections
@@ -114,6 +126,9 @@ class TrackingService:
         timestamp = time.monotonic() if now is None else now
         self._expire(timestamp)
         gray = self._gray(frame)
+        if self._previous_gray is not None and self._previous_gray.shape != gray.shape:
+            self.clear()
+            return []
         height, width = gray.shape
         any_uncertain = not self._tracks
         for track in self._tracks.values():

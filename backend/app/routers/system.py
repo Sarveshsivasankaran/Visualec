@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -40,11 +40,16 @@ async def emergency_stop(request: Request, db: Session = Depends(get_db)) -> dic
     state.emergency = True
     state.mode = "manual"
     request.app.state.detector.stop()
+    state.manual_overrides.clear()
+    request.app.state.runtime.clear_tracking()
     state.alert("critical", "Emergency stop activated")
     edge = request.app.state.edge_service
     if edge.connected:
         command_id = f"emergency-{int(datetime.now(timezone.utc).timestamp() * 1_000_000)}"
-        acknowledgement = await edge.command({"type": "emergency", "command_id": command_id, "active": True})
+        try:
+            acknowledgement = await edge.command({"type": "emergency", "command_id": command_id, "active": True})
+        except (TimeoutError, ConnectionError) as exc:
+            raise HTTPException(503, "Stop requested, device acknowledgement missing") from exc
         return {"success": acknowledgement.get("type") == "ack", "emergency": True, "acknowledgement": acknowledgement}
     results = await request.app.state.relay_service.all_off(db, "emergency")
     return {"success": all(item.get("success") for item in results), "emergency": True, "results": results}
@@ -53,12 +58,20 @@ async def emergency_stop(request: Request, db: Session = Depends(get_db)) -> dic
 @router.post("/reset")
 async def reset(request: Request) -> dict:
     state = request.app.state.runtime_state
+    edge = request.app.state.edge_service
+    if state.emergency and not edge.ready and (edge.connected or not state.esp32_connected):
+        raise HTTPException(503, "Reconnect the controller before resetting the emergency stop")
+    if edge.ready:
+        command_id = f"emergency-reset-{int(datetime.now(timezone.utc).timestamp() * 1_000_000)}"
+        try:
+            await edge.command({"type": "emergency", "command_id": command_id, "active": False})
+        except (TimeoutError, ConnectionError) as exc:
+            raise HTTPException(503, "Reset not confirmed by the controller") from exc
     state.emergency = False
     state.mode = "automatic"
     request.app.state.detector.start()
+    if edge.ready:
+        edge.bump_configuration_revision()
+        await edge.sync_current_config()
     state.alert("info", "System reset completed")
-    edge = request.app.state.edge_service
-    if edge.connected:
-        command_id = f"emergency-reset-{int(datetime.now(timezone.utc).timestamp() * 1_000_000)}"
-        await edge.command({"type": "emergency", "command_id": command_id, "active": False})
     return {"success": True, "emergency": False, "mode": state.mode}
