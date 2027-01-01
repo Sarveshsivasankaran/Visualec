@@ -136,12 +136,13 @@ void send_ack(const char *command_id, int relay_id = 0, const char *requested_st
     cJSON_AddBoolToObject(document, "success", success);
     cJSON_AddNumberToObject(document, "configuration_revision", g_configuration_revision);
     if (relay_id > 0) {
-        const bool state = g_relays.relay_state(relay_id);
+        const auto output = g_relays.read_output(relay_id);
+        const bool state = output.state;
         cJSON_AddNumberToObject(document, "relay_id", relay_id);
         cJSON_AddStringToObject(document, "requested_state", requested_state ? requested_state : (state ? "on" : "off"));
         cJSON_AddStringToObject(document, "effective_state", state ? "on" : "off");
-        cJSON_AddNumberToObject(document, "gpio_level", g_relays.relay_gpio_level(relay_id));
-        cJSON_AddStringToObject(document, "mode", g_relays.relay_mode(relay_id));
+        cJSON_AddNumberToObject(document, "gpio_level", output.gpio_level);
+        cJSON_AddStringToObject(document, "mode", output.mode);
     }
     send_json(document);
     cJSON_Delete(document);
@@ -458,10 +459,11 @@ void send_hello()
     cJSON_AddBoolToObject(document, "emergency", g_relays.emergency());
     cJSON *outputs = cJSON_AddArrayToObject(document, "relay_states");
     for (int id = 1; id <= RelayController::kMaxRelays; ++id) {
-        if (g_relays.relay_gpio_level(id) < 0) continue;
+        const auto snapshot = g_relays.read_output(id);
+        if (snapshot.gpio_level < 0) continue;
         cJSON *output = cJSON_CreateObject();
         cJSON_AddNumberToObject(output, "relay_id", id);
-        cJSON_AddStringToObject(output, "effective_state", g_relays.relay_state(id) ? "on" : "off");
+        cJSON_AddStringToObject(output, "effective_state", snapshot.state ? "on" : "off");
         cJSON_AddItemToArray(outputs, output);
     }
     cJSON_AddNumberToObject(document, "protocol", 1);

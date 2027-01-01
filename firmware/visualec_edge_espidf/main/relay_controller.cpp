@@ -70,6 +70,10 @@ void RelayController::update_zone(int zone_id, bool occupied, int64_t now_us)
 {
     if (zone_id < 1 || zone_id > kMaxZones) return;
     xSemaphoreTake(mutex_, portMAX_DELAY);
+    if (emergency_) {
+        xSemaphoreGive(mutex_);
+        return;
+    }
     Zone &zone = zones_[zone_id - 1];
     if (zone.configured && zone.enabled && zone.raw != occupied) {
         zone.raw = occupied;
@@ -111,6 +115,8 @@ void RelayController::set_emergency(bool active)
     xSemaphoreTake(mutex_, portMAX_DELAY);
     emergency_ = active;
     if (active) {
+        // A reset must wait for new input, even if an older packet arrived mid-stop.
+        last_heartbeat_us_ = 0;
         for (Relay &relay : relays_) relay.override_active = false;
         for (Zone &zone : zones_) zone.raw = zone.stable = false;
     }
@@ -134,8 +140,10 @@ void RelayController::set_link_connected(bool connected, int64_t now_us)
 void RelayController::note_occupancy_heartbeat(int64_t now_us)
 {
     xSemaphoreTake(mutex_, portMAX_DELAY);
-    last_heartbeat_us_ = now_us;
-    disconnected_at_us_ = 0;
+    if (!emergency_) {
+        last_heartbeat_us_ = now_us;
+        disconnected_at_us_ = 0;
+    }
     xSemaphoreGive(mutex_);
 }
 
@@ -214,25 +222,42 @@ void RelayController::tick(int64_t now_us)
     xSemaphoreGive(mutex_);
 }
 
-bool RelayController::relay_state(int relay_id) const
+RelayController::Output RelayController::read_output(int relay_id) const
 {
-    return relay_id >= 1 && relay_id <= kMaxRelays && relays_[relay_id - 1].output;
+    if (relay_id < 1 || relay_id > kMaxRelays) return {};
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    const Relay &relay = relays_[relay_id - 1];
+    Output result;
+    if (relay.configured) {
+        result.state = relay.output;
+        result.gpio_level = relay.active_low ? !relay.output : relay.output;
+        result.mode = relay.mode;
+    }
+    xSemaphoreGive(mutex_);
+    return result;
 }
 
 bool RelayController::zone_state(int zone_id) const
 {
-    return zone_id >= 1 && zone_id <= kMaxZones && zones_[zone_id - 1].stable;
+    if (zone_id < 1 || zone_id > kMaxZones) return false;
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    const bool stable = zones_[zone_id - 1].stable;
+    xSemaphoreGive(mutex_);
+    return stable;
 }
 
-int RelayController::relay_gpio_level(int relay_id) const
+bool RelayController::emergency() const
 {
-    if (relay_id < 1 || relay_id > kMaxRelays || !relays_[relay_id - 1].configured) return -1;
-    const Relay &relay = relays_[relay_id - 1];
-    return relay.active_low ? !relay.output : relay.output;
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    const bool active = emergency_;
+    xSemaphoreGive(mutex_);
+    return active;
 }
 
-const char *RelayController::relay_mode(int relay_id) const
+int RelayController::configured_relays() const
 {
-    if (relay_id < 1 || relay_id > kMaxRelays || !relays_[relay_id - 1].configured) return "unconfigured";
-    return relays_[relay_id - 1].mode;
+    xSemaphoreTake(mutex_, portMAX_DELAY);
+    const int count = configured_relays_;
+    xSemaphoreGive(mutex_);
+    return count;
 }

@@ -69,6 +69,18 @@ extern "C" int check_controller()
     c.note_occupancy_heartbeat(10'000'010);
     c.tick(10'000'011);
     CHECK(!c.relay_state(1) && !c.zone_state(1));
+    // An in-flight occupancy update during emergency cannot re-arm the relay.
+    c.configure_zone(1, 1, true);
+    c.set_emergency(true);
+    c.update_zone(1, true, 11'000'000);
+    c.note_occupancy_heartbeat(11'000'000);
+    c.set_emergency(false);
+    CHECK(!c.manual_override(1, true, 1, 11'000'001));
+    c.tick(12'000'000);
+    CHECK(!c.zone_state(1) && !c.relay_state(1));
+    c.update_zone(1, true, 12'000'001);
+    c.tick(13'000'001);
+    CHECK(c.zone_state(1) && c.relay_state(1));
     return 0;
 }
 

@@ -26,12 +26,18 @@ public:
     void note_occupancy_heartbeat(int64_t now_us);
     void tick(int64_t now_us);
 
-    bool relay_state(int relay_id) const;
-    int relay_gpio_level(int relay_id) const;
-    const char *relay_mode(int relay_id) const;
+    struct Output {
+        bool state = false;
+        int gpio_level = -1;
+        const char *mode = "unconfigured";
+    };
+    Output read_output(int relay_id) const;
+    bool relay_state(int relay_id) const { return read_output(relay_id).state; }
+    int relay_gpio_level(int relay_id) const { return read_output(relay_id).gpio_level; }
+    const char *relay_mode(int relay_id) const { return read_output(relay_id).mode; }
     bool zone_state(int zone_id) const;
-    bool emergency() const { return emergency_; }
-    int configured_relays() const { return configured_relays_; }
+    bool emergency() const;
+    int configured_relays() const;
 
 private:
     struct Relay {
