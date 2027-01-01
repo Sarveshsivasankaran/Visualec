@@ -75,13 +75,20 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
   const [period, setPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [reloadTick, setReloadTick] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const [result, setResult] = useState<{ period: string; data?: Energy; error?: string }>();
 
-  const reload = useCallback(() => setReloadTick(tick => tick + 1), []);
+  const reload = useCallback(() => {
+    setRetrying(true);
+    setReloadTick(tick => tick + 1);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
+    let loading = false;
     const load = async () => {
+      if (loading) return;
+      loading = true;
       try {
         const data = await request<Energy>("/api/analytics/summary?period=" + period, {
           signal: controller.signal,
@@ -89,6 +96,9 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
         if (!controller.signal.aborted) setResult({ period, data });
       } catch (error) {
         if (!controller.signal.aborted) setResult({ period, error: errorMessage(error) });
+      } finally {
+        loading = false;
+        if (!controller.signal.aborted) setRetrying(false);
       }
     };
     void load();
@@ -154,7 +164,10 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
                 role="tab"
                 aria-selected={period === p}
                 className={period === p ? "active" : ""}
-                onClick={() => setPeriod(p)}
+                onClick={() => {
+                  if (p !== period) setRetrying(false);
+                  setPeriod(p);
+                }}
               >
                 {p}
               </button>
@@ -177,9 +190,9 @@ export default function Analytics({ energy: live }: { energy?: Energy }) {
           <CircleAlert size={22} />
           <strong>Unable to load energy analytics</strong>
           <p>{currentResult.error}</p>
-          <button type="button" className="button dark" onClick={reload}>
+          <button type="button" className="button dark" onClick={reload} disabled={retrying} aria-busy={retrying}>
             <RefreshCw size={14} />
-            Retry
+            {retrying ? "Retrying…" : "Retry"}
           </button>
         </div>
       ) : !energy?.has_history ? (

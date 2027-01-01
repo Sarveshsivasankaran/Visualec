@@ -84,7 +84,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loadingZones, setLoadingZones] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
   const [zones, setZones] = useState<ZoneConfig[]>([]);
   const [savedSnapshot, setSavedSnapshot] = useState("[]");
@@ -104,6 +104,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
   });
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef<DragState | null>(null);
+  const zoneLoad = useRef<AbortController | null>(null);
 
   const relaysKey = useMemo(
     () => relays.map(r => `${r.id}:${r.name}:${r.rated_wattage}:${r.gpio_pin ?? ""}:${r.appliance_type ?? ""}:${r.active_low ?? ""}`).join("|"),
@@ -120,29 +121,35 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
     [relayOverride, relaysKey, relays, mountedRelays],
   );
 
+  const applyServerZones = useCallback((value: ZoneConfig[]) => {
+    // A workspace GET started before a mutation can contain stale data.
+    zoneLoad.current?.abort();
+    setZones(value);
+    setSavedSnapshot(JSON.stringify(value));
+    setLoadError("");
+    setLoadingZones(false);
+  }, []);
+
   const retryWorkspace = useCallback(() => {
     setLoadingZones(true);
-    setLoadFailed(false);
-    setError("");
+    setLoadError("");
     setReloadTick(tick => tick + 1);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    request<ZoneConfig[]>("/api/zones")
+    const controller = new AbortController();
+    zoneLoad.current = controller;
+    request<ZoneConfig[]>("/api/zones", { signal: controller.signal })
       .then(value => {
-        if (cancelled) return;
-        setZones(value);
-        setSavedSnapshot(JSON.stringify(value));
+        if (controller.signal.aborted) return;
+        applyServerZones(value);
         setSelected(prev => (value.some(z => z.id === prev) ? prev : value[0]?.id ?? null));
       })
       .catch(err => {
-        if (cancelled) return;
-        setLoadFailed(true);
-        setError(errorMessage(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingZones(false);
+        if (controller.signal.aborted) return;
+        setLoadError(errorMessage(err));
+        setLoadingZones(false);
       });
     request<Relay[]>("/api/relays")
       .then(value => {
@@ -151,11 +158,13 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
       .catch(() => {});
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [reloadTick]);
+  }, [applyServerZones, reloadTick]);
 
   const active = useMemo(() => zones.find(zone => zone.id === selected) ?? null, [zones, selected]);
   const relayMap = useMemo(() => new Map(localRelays.map(item => [item.id, item])), [localRelays]);
+  const editedLoad = editingLoadId === null ? undefined : relayMap.get(editingLoadId);
   const dirty = useMemo(() => JSON.stringify(zones) !== savedSnapshot, [zones, savedSnapshot]);
   const loadFormError = useMemo(() => {
     if (!creatingLoad && editingLoadId === null) return "";
@@ -257,24 +266,21 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
 
   async function save() {
     const saved = await request<ZoneConfig[]>("/api/zones", { method: "PUT", body: JSON.stringify(zones) });
-    setZones(saved);
-    setSavedSnapshot(JSON.stringify(saved));
+    applyServerZones(saved);
     setNotice("Layout and load assignments saved.");
   }
 
   async function distribute() {
     const next = distributeLoadsEvenly(zones, localRelays);
     const saved = await request<ZoneConfig[]>("/api/zones", { method: "PUT", body: JSON.stringify(next) });
-    setZones(saved);
-    setSavedSnapshot(JSON.stringify(saved));
+    applyServerZones(saved);
     setNotice("Distributed loads evenly across enabled zones.");
   }
 
   async function reset() {
     if (!confirm("Restore the three default zones? Custom zones will be removed.")) return;
     const defaults = await request<ZoneConfig[]>("/api/zones/reset-default", { method: "POST" });
-    setZones(defaults);
-    setSavedSnapshot(JSON.stringify(defaults));
+    applyServerZones(defaults);
     setSelected(defaults[0]?.id ?? null);
     setNotice("Restored default zone layout.");
   }
@@ -301,8 +307,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
       body: JSON.stringify({ ...zone, id: undefined }),
     });
     const refreshed = await request<ZoneConfig[]>("/api/zones");
-    setZones(refreshed);
-    setSavedSnapshot(JSON.stringify(refreshed));
+    applyServerZones(refreshed);
     setSelected(saved.id);
     setNotice(`Created ${zone.name}. Assign one or more loads below.`);
   }
@@ -311,8 +316,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
     if (!active || !confirm(`Delete ${active.name}?`)) return;
     await request(`/api/zones/${active.id}`, { method: "DELETE" });
     const refreshed = await request<ZoneConfig[]>("/api/zones");
-    setZones(refreshed);
-    setSavedSnapshot(JSON.stringify(refreshed));
+    applyServerZones(refreshed);
     setSelected(refreshed[0]?.id ?? null);
     setNotice(`Deleted ${active.name}.`);
   }
@@ -370,8 +374,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
         const nextIds = normalizeRelayIds([...active.relay_ids, created.id]);
         const nextZones = zones.map(zone => (zone.id === active.id ? { ...zone, relay_ids: nextIds } : zone));
         const savedZones = await request<ZoneConfig[]>("/api/zones", { method: "PUT", body: JSON.stringify(nextZones) });
-        setZones(savedZones);
-        setSavedSnapshot(JSON.stringify(savedZones));
+        applyServerZones(savedZones);
         setNotice(`Created "${created.name}" and assigned it to ${active.name}.`);
       } else {
         setNotice(`Created load "${created.name}".`);
@@ -396,8 +399,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
       request<ZoneConfig[]>("/api/zones"),
     ]);
     setRelayOverride({ items: refreshedRelays, key: relaysKey });
-    setZones(refreshedZones);
-    setSavedSnapshot(JSON.stringify(refreshedZones));
+    applyServerZones(refreshedZones);
     if (editingLoadId === relay.id) closeLoadForm();
     setNotice(`Removed load "${relay.name}".`);
   }
@@ -441,17 +443,16 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
         </div>
       </header>
 
-      {error ? (
+      {loadError ? (
         <div className="status-banner danger status-banner-row" role="alert">
-          <p>{error}</p>
-          {loadFailed ? (
-            <button type="button" className="tiny-button" onClick={retryWorkspace}>
-              <RefreshCw size={12} />
-              Retry
-            </button>
-          ) : null}
+          <p>{loadError}</p>
+          <button type="button" className="tiny-button" onClick={retryWorkspace} disabled={saving}>
+            <RefreshCw size={12} />
+            Retry
+          </button>
         </div>
       ) : null}
+      {error && <p className="status-banner danger" role="alert">{error}</p>}
       {notice && <p className="status-banner good" role="status">{notice}</p>}
 
       <div className="editor-layout">
@@ -547,7 +548,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
                   ? `Editing ${active.name}${dirty ? " · Unsaved changes" : ""}`
                   : loadingZones
                     ? "Loading zones…"
-                    : loadFailed
+                    : loadError
                       ? "Zones unavailable"
                       : "Select a zone"}
               </small>
@@ -705,7 +706,7 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
             </div>
           ) : loadingZones ? (
             <div className="empty-state" role="status">Loading zones…</div>
-          ) : loadFailed ? (
+          ) : loadError ? (
             <div className="empty-state" role="status">Zones could not be loaded. Use Retry above to reconnect.</div>
           ) : (
             <div className="empty-state">Select a zone to edit its layout and assigned loads.</div>
@@ -821,22 +822,17 @@ export default function ZoneEditor({ cameraConnected, relays }: { cameraConnecte
                   >
                     {creatingLoad ? "Create load" : "Save load"}
                   </button>
-                  {editingLoadId !== null &&
-                    localRelays.length > 1 &&
-                    (() => {
-                      const target = relayMap.get(editingLoadId);
-                      return target ? (
-                        <button
-                          type="button"
-                          className="danger-text"
-                          disabled={saving}
-                          onClick={() => run(() => removeLoad(target))}
-                        >
-                          <Trash2 size={14} />
-                          Delete load
-                        </button>
-                      ) : null;
-                    })()}
+                  {editedLoad && localRelays.length > 1 && (
+                    <button
+                      type="button"
+                      className="danger-text"
+                      disabled={saving}
+                      onClick={() => run(() => removeLoad(editedLoad))}
+                    >
+                      <Trash2 size={14} />
+                      Delete load
+                    </button>
+                  )}
                 </div>
               </div>
             )}

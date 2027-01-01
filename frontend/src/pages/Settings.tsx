@@ -24,6 +24,7 @@ export default function Settings({ state }: { state: SystemState }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveNeedsReconciliation, setSaveNeedsReconciliation] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   const retryLoad = useCallback(() => {
@@ -122,8 +123,11 @@ export default function Settings({ state }: { state: SystemState }) {
       });
       await request("/api/settings", { method: "PUT", body: JSON.stringify(data) });
       setSavedSnapshot(JSON.stringify(data));
+      setSaveNeedsReconciliation(false);
       setSaved(true);
     } catch (err) {
+      // A request may have changed the backend even when the full save failed.
+      setSaveNeedsReconciliation(true);
       setError(errorMessage(err));
     } finally {
       setSaving(false);
@@ -143,7 +147,7 @@ export default function Settings({ state }: { state: SystemState }) {
             type="submit"
             className={`button primary ${dirty ? "dirty" : ""}`}
             aria-busy={saving}
-            disabled={saving || Boolean(invalidReason) || (!dirty && !saved)}
+            disabled={saving || Boolean(invalidReason) || (!dirty && !saved && !saveNeedsReconciliation)}
           >
             <Save size={15} />
             {saving ? "Saving…" : saved && !dirty ? "Saved" : "Save changes"}
