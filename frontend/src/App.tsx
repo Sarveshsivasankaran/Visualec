@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { Activity, BarChart3, LayoutDashboard, Map, Settings as SettingsIcon, ScrollText, Zap } from "lucide-react";
+import { Activity, BarChart3, LayoutDashboard, Map, Settings as SettingsIcon, ScrollText } from "lucide-react";
 import Dashboard from "./pages/Dashboard";
 import { useVisualecSocket } from "./hooks/useVisualecSocket";
 
@@ -19,7 +19,7 @@ export default function App() {
   const {state, connected} = useVisualecSocket();
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><span><Zap size={21} fill="currentColor" /></span><div><strong>visualec</strong><small>adaptive grid</small></div></div>
+      <div className="brand"><img src="/visualec-logo.svg" alt="Visualec logo" width={38} height={38} /><div><strong>visualec</strong><small>adaptive grid</small></div></div>
       <nav aria-label="Primary navigation">{pages.map(item => <button key={item.id} className={page===item.id?"active":""} onClick={()=>setPage(item.id)}><item.icon size={19}/><span>{item.label}</span></button>)}</nav>
       <div className="sidebar-foot"><Activity size={17}/><div><strong>{connected?"Live telemetry":"Reconnecting"}</strong><span>{connected?"WebSocket connected":"Backend unavailable"}</span></div></div>
     </aside>

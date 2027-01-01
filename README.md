@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="frontend/public/visualec-logo.png" alt="Visualec logo" width="64" height="64" />
+</p>
+
 # Visualec
 
 Visualec is a physical-hardware edge-vision controller for room energy management. A Logitech C270 supplies real frames to the laptop at 24 FPS. The laptop selects motion keyframes and sends them to an ESP32-S3 N16R8, where an INT8 one-class Visualec-Pico detector runs. The laptop tracks detections between edge results and computes raw polygon-zone occupancy; the ESP32 owns delays, manual overrides, emergency priority, relay GPIO, and fail-safe behavior.

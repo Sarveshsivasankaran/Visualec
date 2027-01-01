@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { after, test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -100,4 +102,18 @@ test("zone studio distributes loads evenly and supports multi-load assignment", 
   const fourRelays = [...state.relays, { id: 4, name: "Aux", rated_wattage: 15, state: "off" }];
   const fourSpread = distributeLoadsEvenly(baseZones, fourRelays);
   assert.deepEqual(fourSpread.map(z => z.relay_ids), [[1, 4], [2], [3]]);
+});
+
+test("permanent logo and favicon assets are wired into App and index.html", async () => {
+  const { default: App } = await vite.ssrLoadModule("/src/App.tsx");
+  const appHtml = renderToStaticMarkup(createElement(App));
+  assert.match(appHtml, /src="\/visualec-logo\.svg"/);
+
+  const indexHtml = fs.readFileSync(path.resolve("index.html"), "utf8");
+  assert.match(indexHtml, /rel="icon"[^>]*href="\/favicon\.svg"/);
+  assert.match(indexHtml, /href="\/favicon\.ico"/);
+  assert.match(indexHtml, /href="\/apple-touch-icon\.png"/);
+  for (const asset of ["favicon.svg", "favicon.ico", "favicon-16x16.png", "favicon-32x32.png", "apple-touch-icon.png", "visualec-logo.svg", "visualec-logo.png"]) {
+    assert.ok(fs.existsSync(path.resolve("public", asset)), `missing public/${asset}`);
+  }
 });
