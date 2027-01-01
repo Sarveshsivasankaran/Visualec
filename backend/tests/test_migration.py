@@ -13,6 +13,7 @@ from app.models import Relay, RelayEvent
 from app.services.camera_service import CameraService
 from app.services.edge_inference_service import EdgeInferenceService, PendingFrame
 from app.services.edge_protocol import FrameTransform, pack_frame, unpack_frame
+from app.services.energy_service import EnergyService
 from app.services.state import RuntimeState
 from app.services.tracking_service import TrackingService
 
@@ -112,6 +113,47 @@ def test_energy_carries_state_and_excludes_unconfirmed_events(client):
     assert result["timeline"][0]["adaptive_watts"] == 9
     assert result["timeline"][-1]["adaptive_watts"] == 0
     assert result["timeline"][-1]["cumulative_cost_saved"] == result["cost_saved"]
+
+
+def test_energy_counts_runtime_that_crosses_the_report_window(client):
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        relay = db.get(Relay, 1)
+        relay.rated_wattage = 100
+        relay.state = True
+        db.add(RelayEvent(timestamp=now - timedelta(minutes=90), relay_id=1, previous_state=False,
+                          new_state=True, source="test", acknowledged=True))
+        db.add(RelayEvent(timestamp=now - timedelta(minutes=30), relay_id=1, previous_state=True,
+                          new_state=False, source="test", acknowledged=True))
+
+    with SessionLocal() as db:
+        result = EnergyService(Settings(), RuntimeState()).summary(
+            db, since=now - timedelta(minutes=60)
+        )
+
+    assert result["actual_energy_kwh"] == pytest.approx(0.05, abs=0.000001)
+    assert result["baseline_energy_kwh"] == pytest.approx(0.1, abs=0.000001)
+    assert result["energy_saved_kwh"] == pytest.approx(0.05, abs=0.000001)
+    assert result["zone_usage"][0]["runtime_seconds"] == pytest.approx(1800, abs=0.1)
+
+
+def test_energy_counts_relay_stays_on_for_full_report_window(client):
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        relay = db.get(Relay, 1)
+        relay.rated_wattage = 100
+        relay.state = True
+        db.add(RelayEvent(timestamp=now - timedelta(minutes=90), relay_id=1, previous_state=False,
+                          new_state=True, source="test", acknowledged=True))
+
+    with SessionLocal() as db:
+        result = EnergyService(Settings(), RuntimeState()).summary(
+            db, since=now - timedelta(minutes=60)
+        )
+
+    assert result["actual_energy_kwh"] == pytest.approx(0.1, abs=0.000001)
+    assert result["baseline_energy_kwh"] == pytest.approx(0.1, abs=0.000001)
+    assert result["energy_saved_kwh"] == pytest.approx(0.0, abs=0.000001)
 
 
 def test_empty_result_and_resolution_change_remove_stale_tracks():
