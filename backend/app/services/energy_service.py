@@ -25,6 +25,9 @@ class EnergyService:
         since = since or now - timedelta(days=1)
         if since.tzinfo is None:
             since = since.replace(tzinfo=timezone.utc)
+        else:
+            since = since.astimezone(timezone.utc)
+        now = now.astimezone(timezone.utc)
         relays = db.scalars(select(Relay)).all()
         events = db.scalars(select(RelayEvent).where(
             RelayEvent.timestamp.between(since, now), RelayEvent.acknowledged.is_(True)
@@ -37,24 +40,48 @@ class EnergyService:
             ).order_by(RelayEvent.timestamp.desc(), RelayEvent.id.desc()).limit(1))
             if previous is not None:
                 initial[relay.id] = previous
+
+        normalized_events = []
+        for event in events:
+            timestamp = event.timestamp
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            else:
+                timestamp = timestamp.astimezone(timezone.utc)
+            if timestamp >= since:
+                normalized_events.append((timestamp, event))
+
+        relay_event_ids = {event.relay_id for _, event in normalized_events}
+        for relay in relays:
+            if relay.id not in initial and relay.id not in relay_event_ids and relay.state:
+                initial[relay.id] = True
+
+        for _, event in normalized_events:
+            if event.relay_id not in wattages or event.relay_id in initial:
+                continue
+            if event.previous_state is not None:
+                initial[event.relay_id] = bool(event.previous_state)
+
         runtime = dict.fromkeys(wattages, 0.0)
         observed = dict.fromkeys(wattages, 0.0)
         timeline = []
         cursor = since
         index = 0
         saved_total = 0.0
-        # A circuit contributes neither consumption nor savings until its first known state.
+        activations = 0
         for step in range(1, max(1, buckets) + 1):
             end = since + (now - since) * step / max(1, buckets)
             start = cursor
             consumed = reference = 0.0
             while cursor < end:
-                event = events[index] if index < len(events) else None
+                event_record = normalized_events[index] if index < len(normalized_events) else None
                 timestamp = end
-                if event is not None:
-                    timestamp = event.timestamp
-                    if timestamp.tzinfo is None:
-                        timestamp = timestamp.replace(tzinfo=timezone.utc)
+                event = None
+                if event_record is not None:
+                    timestamp, event = event_record
+                    if timestamp > end:
+                        timestamp = end
+                        event = None
                 next_time = min(end, timestamp)
                 seconds = (next_time - cursor).total_seconds()
                 for relay_id, on in initial.items():
@@ -64,8 +91,13 @@ class EnergyService:
                         runtime[relay_id] += seconds
                         consumed += wattages[relay_id] * seconds
                 cursor = next_time
-                if event is not None and timestamp <= end:
+                if event is not None:
                     if event.relay_id in wattages:
+                        was_on = initial.get(event.relay_id)
+                        if was_on is False and event.new_state:
+                            activations += 1
+                        elif was_on is None and event.new_state:
+                            activations += 1
                         initial[event.relay_id] = event.new_state
                     index += 1
             duration = (end - start).total_seconds()
@@ -91,7 +123,7 @@ class EnergyService:
             "baseline_energy_kwh": round(baseline, 6),
             "energy_saved_kwh": round(saved, 6),
             "cost_saved": round(saved * self.settings.energy_tariff_per_kwh, 2),
-            "relay_activations": sum(1 for event in events if event.new_state and not event.previous_state),
+            "relay_activations": activations,
             "zone_usage": [
                 {"relay_id": relay.id, "name": relay.name, "runtime_seconds": round(runtime[relay.id], 1),
                  "energy_kwh": round(energy_kwh(relay.rated_wattage, runtime[relay.id]), 6),
