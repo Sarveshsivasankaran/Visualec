@@ -3,6 +3,7 @@ services:
     build: ./backend
     ports: ["8000:8000"]
     environment:
+      DASHBOARD_PROXY_HOST: frontend
       EDGE_DEVICE_TOKEN: ${EDGE_DEVICE_TOKEN:?Set EDGE_DEVICE_TOKEN before starting Visualec}
       EDGE_EXPECTED_MODEL_SHA256: ${EDGE_EXPECTED_MODEL_SHA256:-}
       DATABASE_URL: sqlite:////data/visualec.db
@@ -10,7 +11,7 @@ services:
     volumes: ["visualec_data:/data"]
   frontend:
     build: ./frontend
-    ports: ["5173:80"]
+    ports: ["127.0.0.1:5173:80"]
     depends_on: [backend]
 volumes:
   visualec_data:

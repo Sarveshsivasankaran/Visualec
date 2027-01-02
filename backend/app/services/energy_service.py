@@ -51,17 +51,9 @@ class EnergyService:
             if timestamp >= since:
                 normalized_events.append((timestamp, event))
 
-        relay_event_ids = {event.relay_id for _, event in normalized_events}
-        for relay in relays:
-            if relay.id not in initial and relay.id not in relay_event_ids and relay.state:
-                initial[relay.id] = True
-
-        for _, event in normalized_events:
-            if event.relay_id not in wattages or event.relay_id in initial:
-                continue
-            if event.previous_state is not None:
-                initial[event.relay_id] = bool(event.previous_state)
-
+        # Without acknowledged history before the window, a relay is unknown
+        # until its first acknowledged event. Current state and a first event's
+        # previous_state cannot prove how long the relay was observed.
         runtime = dict.fromkeys(wattages, 0.0)
         observed = dict.fromkeys(wattages, 0.0)
         timeline = []
@@ -94,9 +86,11 @@ class EnergyService:
                 if event is not None:
                     if event.relay_id in wattages:
                         was_on = initial.get(event.relay_id)
-                        if was_on is False and event.new_state:
-                            activations += 1
-                        elif was_on is None and event.new_state:
+                        if (
+                            event.source != "edge_snapshot"
+                            and event.new_state
+                            and (was_on is False or (was_on is None and not event.previous_state))
+                        ):
                             activations += 1
                         initial[event.relay_id] = event.new_state
                     index += 1

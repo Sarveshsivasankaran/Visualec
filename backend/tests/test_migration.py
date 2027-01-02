@@ -115,8 +115,68 @@ def test_energy_carries_state_and_excludes_unconfirmed_events(client):
     assert result["timeline"][-1]["cumulative_cost_saved"] == result["cost_saved"]
 
 
-def test_energy_counts_runtime_that_crosses_the_report_window(client):
-    now = datetime.now(timezone.utc)
+@pytest.fixture
+def fixed_energy_time(monkeypatch):
+    import app.services.energy_service as module
+    fixed = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed.astimezone(tz) if tz else fixed.replace(tzinfo=None)
+
+    monkeypatch.setattr(module, "datetime", FixedDatetime)
+    return fixed
+
+
+@pytest.mark.parametrize("source,previous,on,activations", [
+    ("edge", False, True, 1),
+    ("edge_snapshot", True, True, 0),
+    ("edge_snapshot", False, False, 0),
+])
+def test_energy_starts_at_first_observation(client, fixed_energy_time, source, previous, on, activations):
+    now = fixed_energy_time
+    with SessionLocal.begin() as db:
+        relay = db.get(Relay, 1)
+        relay.rated_wattage = 100
+        relay.state = on
+        db.add(RelayEvent(timestamp=now - timedelta(minutes=15), relay_id=1,
+                          previous_state=previous, new_state=on, source=source, acknowledged=True))
+    with SessionLocal() as db:
+        result = EnergyService(Settings(), RuntimeState()).summary(db, since=now - timedelta(hours=1), buckets=4)
+    assert result["baseline_energy_kwh"] == pytest.approx(0.025)
+    assert result["actual_energy_kwh"] == pytest.approx(0.025 if on else 0)
+    assert result["relay_activations"] == activations
+    assert result["timeline"][0]["baseline_watts"] is None
+
+
+def test_energy_does_not_infer_history_from_current_state(client, fixed_energy_time):
+    with SessionLocal.begin() as db:
+        db.get(Relay, 1).state = True
+    with SessionLocal() as db:
+        result = EnergyService(Settings(), RuntimeState()).summary(db, since=fixed_energy_time - timedelta(hours=1))
+    assert result["baseline_energy_kwh"] == 0
+    assert result["actual_energy_kwh"] == 0
+    assert not result["has_history"]
+
+
+def test_reconnect_snapshot_updates_state_without_activation(client, fixed_energy_time):
+    now = fixed_energy_time
+    with SessionLocal.begin() as db:
+        db.get(Relay, 1).rated_wattage = 100
+        db.add(RelayEvent(timestamp=now - timedelta(hours=2), relay_id=1, previous_state=True,
+                          new_state=False, source="edge", acknowledged=True))
+        db.add(RelayEvent(timestamp=now - timedelta(minutes=15), relay_id=1, previous_state=True,
+                          new_state=True, source="edge_snapshot", acknowledged=True))
+    with SessionLocal() as db:
+        result = EnergyService(Settings(), RuntimeState()).summary(db, since=now - timedelta(hours=1))
+    assert result["baseline_energy_kwh"] == pytest.approx(.1)
+    assert result["actual_energy_kwh"] == pytest.approx(.025)
+    assert result["relay_activations"] == 0
+
+
+def test_energy_counts_runtime_that_crosses_the_report_window(client, fixed_energy_time):
+    now = fixed_energy_time
     with SessionLocal.begin() as db:
         relay = db.get(Relay, 1)
         relay.rated_wattage = 100
@@ -137,8 +197,8 @@ def test_energy_counts_runtime_that_crosses_the_report_window(client):
     assert result["zone_usage"][0]["runtime_seconds"] == pytest.approx(1800, abs=0.1)
 
 
-def test_energy_counts_relay_stays_on_for_full_report_window(client):
-    now = datetime.now(timezone.utc)
+def test_energy_counts_relay_stays_on_for_full_report_window(client, fixed_energy_time):
+    now = fixed_energy_time
     with SessionLocal.begin() as db:
         relay = db.get(Relay, 1)
         relay.rated_wattage = 100

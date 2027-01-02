@@ -23,6 +23,6 @@ def client():
     from app.config import get_settings
     get_settings.cache_clear()
     Base.metadata.drop_all(engine)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)) as test_client:
         yield test_client
     engine.dispose()

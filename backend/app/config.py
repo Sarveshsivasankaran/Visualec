@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     app_name: str = "Visualec"
     app_env: str = "development"
     database_url: str = "sqlite:///./visualec.db"
+    dashboard_proxy_host: str = ""
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     camera_index: int = 0
     camera_width: int = 1280

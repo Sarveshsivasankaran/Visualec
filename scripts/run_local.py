@@ -32,7 +32,7 @@ def start(args):
     try:
         processes.append(subprocess.Popen(
             [python, "-m", "uvicorn", "app.main:app", "--host", bind, "--port", str(args.api_port),
-             "--no-access-log"], cwd=BACKEND, env=env, creationflags=flags))
+             "--no-access-log", "--no-proxy-headers"], cwd=BACKEND, env=env, creationflags=flags))
         processes.append(subprocess.Popen(
             ["node", str(vite), "--host", HOST, "--port", str(args.ui_port), "--strictPort"],
             cwd=FRONTEND, env=frontend_env, creationflags=flags))
@@ -74,7 +74,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=int, default=8187)
     parser.add_argument("--ui-port", type=int, default=5187)
-    parser.add_argument("--lan", action="store_true", help="Expose the API on the local network for the board")
+    parser.add_argument("--lan", action="store_true", help="Enable the authenticated edge socket on the local network")
     parser.add_argument("--camera", action="store_true", help="Start camera capture on launch")
     args = parser.parse_args()
     if not (1 <= args.api_port <= 65535 and 1 <= args.ui_port <= 65535 and args.api_port != args.ui_port):

@@ -74,7 +74,7 @@ The launcher binds to loopback by default. Click **Start camera** on the dashboa
 
 Set a long random `EDGE_DEVICE_TOKEN` in `backend/.env` and use the same token on the board. The ESP32-S3 sends it in the `X-Device-Token` header. The USB cable provides serial diagnostics and flashing. Live telemetry uses Wi-Fi.
 
-On a trusted network, start the launcher with `--lan --api-port 8000` for a board configured to reach `ws://<laptop-ip>:8000/ws/edge`. This exposes the entire control API to other devices on that network. The dashboard stays on loopback. If port 8000 is in use, select another API port and update the board's URL to match. For Docker Compose, set `EDGE_DEVICE_TOKEN` in the shell before startup.
+On a trusted network, start the launcher with `--lan --api-port 8000` for a board configured to reach `ws://<laptop-ip>:8000/ws/edge`. Only the token-authenticated edge WebSocket is accessible from the network; dashboard API and telemetry remain accessible only from the local host. Do not expose the local dashboard through a public reverse proxy. If port 8000 is in use, select another API port and update the board's URL to match. The Bash development launcher also supports `--lan` and defaults to loopback. For Docker Compose, set `EDGE_DEVICE_TOKEN` in the shell before startup. Open the local dashboard at `http://127.0.0.1:5173`; it proxies dashboard requests internally. Port 8000 is for authenticated board connections; direct LAN dashboard/API requests are blocked. Do not publish the frontend proxy on a non-loopback interface.
 
 ## Build and flash the ESP32-S3 firmware
 

@@ -6,6 +6,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
+from .dashboard_access import DashboardAccessMiddleware
 from .database import Base, SessionLocal, engine
 from .routers import analytics, camera, detection, edge, relays, settings as settings_router, system, zones
 from .services.camera_service import CameraService
@@ -71,6 +72,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Place access checks outside CORS so CORS cannot substitute for authorization.
+app.add_middleware(DashboardAccessMiddleware, settings=settings)
 for router in (camera.router, detection.router, edge.router, zones.router, relays.router, analytics.router, settings_router.router, system.router):
     app.include_router(router)
 
