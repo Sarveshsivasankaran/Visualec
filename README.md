@@ -12,7 +12,7 @@ There are no generated frames, simulated detections, simulated telemetry, or sil
 
 ![Visualec edge-vision room control launch demo](brag/brag.webp)
 
-> Visualec turns a Logitech C270, an ESP32-S3 N16R8, and three relays into a real-time room energy controller — with zero fake frames and no silent laptop fallback. Hardware ROM CRC32, PSRAM ping-pong buffering, and core-pinned ESP-DL INT8 inference cut observed round-trip latency from 299 ms down to ~148 ms (126 ms on-chip, 8 FPS, 0 protocol errors), while the ESP32-S3 owns a 4-tier NVS-latched relay priority stack.
+> Visualec just got a ground-up Dark Graphite command center and multi-load Zone Studio — still pure physical hardware with zero fake frames and no silent laptop fallback. Powered by a Logitech C270, an ESP32-S3 N16R8 running ESP-DL INT8 inference (126 ms, 8 FPS), and ROM CRC32 + PSRAM ping-pong buffering, it hits ~148 ms end-to-end round-trip latency (down from 299 ms, 0 protocol errors) with configurable up-to-4-channel GPIO loads, explicit `Visualec-Setup` provisioning, and a 4-tier NVS-latched relay safety stack.
 
 - **Launch video (with audio):** [brag/brag.mp4](brag/brag.mp4) ([raw MP4](https://github.com/Sarveshsivasankaran/Visualec/raw/main/brag/brag.mp4)) · 20 s, 1920×1080 · inline animation: [brag/brag.webp](brag/brag.webp) · poster: [brag/brag.jpg](brag/brag.jpg) · storyboard & metric provenance: [brag/brag-plan.md](brag/brag-plan.md)
 - **Animated walkthrough (with audio):** [PPT'S/Visualec_Animated_Explainer.mp4](PPT'S/Visualec_Animated_Explainer.mp4) ([raw MP4](https://github.com/Sarveshsivasankaran/Visualec/raw/main/PPT'S/Visualec_Animated_Explainer.mp4)) · 72 s
